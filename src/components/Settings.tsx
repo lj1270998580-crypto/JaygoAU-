@@ -617,14 +617,14 @@ export default function Settings() {
                 <label className="label">官方音色资源 ID</label>
                 <select
                   className="glass-input w-full text-xs"
-                  value={settings.officialResourceId || 'seed-tts-2.0'}
+                  value={settings.officialResourceId || 'seed-tts-3.0'}
                   onChange={(e) => patchSettings({ officialResourceId: e.target.value })}
                 >
                   {RESOURCE_IDS.map((r) => (
                     <option key={r.value} value={r.value}>{r.label}</option>
                   ))}
                 </select>
-                <p className="text-[11px] text-zinc-400 mt-1">官方音色（非克隆）试听所用资源，默认 2.0。若账号仅开通 1.0 请切回。</p>
+                <p className="text-[11px] text-zinc-400 mt-1">官方音色（非克隆）合成与试听所用资源，默认 3.0 旗舰。若账号开通 2.0 或 1.0 可随时切换。</p>
               </div>
 
               <div>
@@ -937,7 +937,7 @@ export default function Settings() {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-mono font-bold text-sm shadow-md shadow-blue-500/20">
-                  v{appVersion || '0.7.58'}
+                  v{appVersion || '0.7.59'}
                 </div>
                 <div>
                   <div className="text-sm font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">

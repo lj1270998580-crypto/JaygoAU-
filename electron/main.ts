@@ -89,8 +89,8 @@ type LibraryItem = {
 
 type Settings = {
   outputDir: string;
-  resourceId: string;  // 合成资源ID，克隆音色默认 seed-icl-2.0（声音复刻 2.0）
-  officialResourceId: string;  // 官方音色资源ID，默认 seed-tts-2.0（豆包语音合成 2.0）
+  resourceId: string;  // 合成资源ID，克隆音色默认 seed-icl-3.0（声音复刻 3.0）
+  officialResourceId: string;  // 官方音色资源ID，默认 seed-tts-3.0（豆包语音合成 3.0）
   defaultFormat: 'mp3' | 'wav' | 'ogg_opus' | 'pcm';
   defaultSampleRate: number;
   speed: number;       // 倍速 0.5-2
@@ -124,8 +124,8 @@ type Settings = {
 
 const DEFAULT_SETTINGS: Settings = {
   outputDir: '',
-  resourceId: 'seed-icl-2.0',
-  officialResourceId: 'seed-tts-2.0',
+  resourceId: 'seed-icl-3.0',
+  officialResourceId: 'seed-tts-3.0',
   defaultFormat: 'mp3',
   defaultSampleRate: 24000,
   speed: 1.0,
@@ -1016,9 +1016,20 @@ ipcMain.handle('synthesize', async (e, args: {
 }) => {
   const key = getApiKey();
   const isOfficial = args.official === true;
-  const resourceId = isOfficial
-    ? (args.speakerId.includes('uranus') ? 'seed-tts-2.0' : 'seed-tts-1.0')
-    : (args.resourceId || settings.resourceId || 'seed-icl-2.0');
+  let resourceId: string;
+  if (isOfficial) {
+    if (args.resourceId) {
+      resourceId = args.resourceId;
+    } else if (args.speakerId.includes('_v3_') || args.speakerId.endsWith('_v3') || args.speakerId.includes('3.0')) {
+      resourceId = 'seed-tts-3.0';
+    } else if (args.speakerId.includes('uranus')) {
+      resourceId = 'seed-tts-2.0';
+    } else {
+      resourceId = settings.officialResourceId || 'seed-tts-3.0';
+    }
+  } else {
+    resourceId = args.resourceId || settings.resourceId || 'seed-icl-3.0';
+  }
   const format = args.format || settings.defaultFormat;
   const speechRate = Math.round((args.speed - 1) * 100);
   const loudnessRate = Math.round((args.volume - 1) * 100);
@@ -1037,8 +1048,14 @@ ipcMain.handle('synthesize', async (e, args: {
   // V3 流式接口：音色统一通过 speaker 传入，官方/克隆由 Resource-Id 区分
   reqParams.speaker = args.speakerId;
   if (!isOfficial) {
-    // 声音复刻 2.0 克隆音色：显式指定 2.0 高表现力模型
-    reqParams.model = 'seed-tts-2.0-expressive';
+    // 声音复刻克隆音色：若为 3.0 则使用 3.0 模型，否则 2.0
+    if (resourceId === 'seed-icl-3.0' || resourceId === 'seed-tts-3.0') {
+      reqParams.model = 'seed-tts-3.0-expressive';
+    } else {
+      reqParams.model = 'seed-tts-2.0-expressive';
+    }
+  } else if (resourceId === 'seed-tts-3.0') {
+    reqParams.model = 'seed-tts-3.0-expressive';
   }
 
   const body = {
@@ -1120,9 +1137,18 @@ ipcMain.handle('synthesize', async (e, args: {
 ipcMain.handle('previewVoice', async (_e, args: { speakerId: string; official?: boolean }) => {
   const key = getApiKey();
   const isOfficial = args.official === true;
-  const resourceId = isOfficial
-    ? (args.speakerId.includes('uranus') ? 'seed-tts-2.0' : 'seed-tts-1.0')
-    : (settings.resourceId || 'seed-icl-2.0');
+  let resourceId: string;
+  if (isOfficial) {
+    if (args.speakerId.includes('_v3_') || args.speakerId.endsWith('_v3') || args.speakerId.includes('3.0')) {
+      resourceId = 'seed-tts-3.0';
+    } else if (args.speakerId.includes('uranus')) {
+      resourceId = 'seed-tts-2.0';
+    } else {
+      resourceId = settings.officialResourceId || 'seed-tts-3.0';
+    }
+  } else {
+    resourceId = settings.resourceId || 'seed-icl-3.0';
+  }
 
   const reqParams: any = {
     // 试听示例文本：短小、覆盖常用发音
@@ -1132,7 +1158,13 @@ ipcMain.handle('previewVoice', async (_e, args: { speakerId: string; official?: 
   // V3 流式接口：音色统一通过 speaker 传入，官方/克隆由 Resource-Id 区分
   reqParams.speaker = args.speakerId;
   if (!isOfficial) {
-    reqParams.model = 'seed-tts-2.0-expressive';
+    if (resourceId === 'seed-icl-3.0' || resourceId === 'seed-tts-3.0') {
+      reqParams.model = 'seed-tts-3.0-expressive';
+    } else {
+      reqParams.model = 'seed-tts-2.0-expressive';
+    }
+  } else if (resourceId === 'seed-tts-3.0') {
+    reqParams.model = 'seed-tts-3.0-expressive';
   }
 
   const res = await fetch(SYNTH_URL, {

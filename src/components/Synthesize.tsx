@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useStore } from '../store';
 import { api } from '../lib/ipc';
 import { FORMATS, SAMPLE_RATES, formatBytes } from '../lib/format';
-import { officialVoiceById } from '../lib/officialVoices';
+import { officialVoiceById, SEED_TTS_3_TAGS } from '../lib/officialVoices';
 import AudioPlayer from './AudioPlayer';
 import VoicePickerModal from './VoicePickerModal';
 
@@ -58,6 +58,23 @@ export default function Synthesize() {
   const [previewing, setPreviewing] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const insertAudioTag = (tag: string) => {
+    if (!textareaRef.current) {
+      setText((prev) => prev + tag);
+      return;
+    }
+    const el = textareaRef.current;
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    const newText = text.substring(0, start) + tag + text.substring(end);
+    setText(newText);
+    setTimeout(() => {
+      el.focus();
+      el.setSelectionRange(start + tag.length, start + tag.length);
+    }, 0);
+  };
 
   const [result, setResult] = useState<{
     path: string;
@@ -193,7 +210,7 @@ export default function Synthesize() {
             <h2 className="text-[17px] font-semibold text-zinc-900 dark:text-white leading-tight">语音合成工作台</h2>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 border border-blue-200/60 dark:border-blue-900/60">
               <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
-              模型：Seed-TTS 2.0 / BigTTS
+              模型：Seed-TTS 3.0 / 2.0 / BigTTS
             </span>
           </div>
           <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-1">
@@ -250,9 +267,37 @@ export default function Synthesize() {
               </div>
             </div>
 
+            {/* 3.0 行内表现力与情绪标签 (Audio Tags) 工具栏 */}
+            <div className="px-4 py-2 bg-gradient-to-r from-blue-50/50 via-indigo-50/30 to-purple-50/30 dark:from-blue-950/20 dark:via-indigo-950/10 dark:to-purple-950/10 border-b border-zinc-100 dark:border-zinc-800/80">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 flex items-center gap-1.5">
+                  <span>✨</span>
+                  <span>豆包 3.0 行内表现力与情绪标签（点击在光标处插入）</span>
+                </span>
+                <span className="text-[10px] text-zinc-400 dark:text-zinc-500 hidden sm:inline">
+                  3.0 旗舰大模型支持单句内自然演进与发音副语言
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                {SEED_TTS_3_TAGS.map((item) => (
+                  <button
+                    key={item.tag}
+                    type="button"
+                    onClick={() => insertAudioTag(item.tag)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-white dark:bg-[#18181f] text-zinc-700 dark:text-zinc-300 border border-zinc-200/80 dark:border-zinc-700/80 hover:border-blue-400 dark:hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 transition shadow-xs shrink-0 select-none cursor-pointer"
+                    title={`${item.desc || item.label}（点击在光标处插入 ${item.tag}）`}
+                  >
+                    <span>{item.label}</span>
+                    <span className="font-mono text-[9px] text-zinc-400 opacity-70">{item.tag}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <textarea
+              ref={textareaRef}
               className="w-full p-4 min-h-[280px] h-[340px] resize-y text-[14px] leading-relaxed text-zinc-800 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-600 outline-none border-0 focus:ring-0 bg-transparent font-normal"
-              placeholder="在此输入要转为语音的文本...（支持快捷键 Ctrl + Enter 一键合成）"
+              placeholder="在此输入要转为语音的文本...（支持快捷键 Ctrl + Enter 一键合成，3.0 模式可在句中任意位置插入上方表现力标签）"
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
@@ -365,9 +410,13 @@ export default function Synthesize() {
                   </span>
                   <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-mono font-medium bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 border border-blue-200/50 dark:border-blue-900/50">
                     {isOfficial
-                      ? officialInfo?.version === '2.0'
+                      ? officialInfo?.version === '3.0'
+                        ? 'Seed-TTS 3.0'
+                        : officialInfo?.version === '2.0'
                         ? 'Seed-TTS 2.0'
                         : 'BigTTS 1.0'
+                      : settings?.resourceId === 'seed-icl-3.0'
+                      ? 'Seed-Clone 3.0'
                       : 'Seed-Clone 2.0'}
                   </span>
                 </div>
@@ -376,7 +425,9 @@ export default function Synthesize() {
                   <span className="mx-1 text-zinc-300 dark:text-zinc-700">·</span>
                   <span className="text-zinc-500 dark:text-zinc-400 font-medium">
                     {isOfficial
-                      ? officialInfo?.version === '2.0'
+                      ? officialInfo?.version === '3.0'
+                        ? '豆包旗舰大模型 3.0'
+                        : officialInfo?.version === '2.0'
                         ? '豆包大模型 2.0'
                         : '经典大模型 1.0'
                       : '声音复刻大模型'}

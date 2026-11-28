@@ -35,7 +35,7 @@ export interface AiScriptNodeConfig {
 }
 
 export interface VoiceTtsNodeConfig {
-  engine: 'seed-tts-2.0' | 'bigtts-1.0';
+  engine: 'seed-tts-3.0' | 'seed-tts-2.0' | 'bigtts-1.0';
   voiceId: string; // 若为空则自动使用选定 Skill 预设所绑定的克隆音色
   voiceName: string;
   emotion: string; // 开心/严肃/深情/激动等

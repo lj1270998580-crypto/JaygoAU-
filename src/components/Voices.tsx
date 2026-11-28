@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useStore } from '../store';
 import { api } from '../lib/ipc';
 import { statusText, statusColor, modelTypeText, voiceReady } from '../lib/format';
-import { groupOfficialVoices, OFFICIAL_VOICES_V2, OFFICIAL_VOICES_V1 } from '../lib/officialVoices';
+import { groupOfficialVoices, OFFICIAL_VOICES_V3, OFFICIAL_VOICES_V2, OFFICIAL_VOICES_V1 } from '../lib/officialVoices';
 
 /* 试听按钮组件 */
 function PreviewButton({
@@ -58,7 +58,7 @@ function PreviewButton({
 export default function Voices() {
   const { settings, refreshSettings, setTab, setSelectedVoice, setOfficialVoice, showToast } = useStore();
   const [topTab, setTopTab] = useState<'my' | 'official'>('my');
-  const [versionTab, setVersionTab] = useState<'2.0' | '1.0'>('2.0');
+  const [versionTab, setVersionTab] = useState<'3.0' | '2.0' | '1.0'>('3.0');
   const [officialCategory, setOfficialCategory] = useState('全部');
 
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -77,7 +77,7 @@ export default function Voices() {
   }, [officialGroups]);
 
   // 当切换版本时，重置分类
-  const handleVersionChange = (ver: '2.0' | '1.0') => {
+  const handleVersionChange = (ver: '3.0' | '2.0' | '1.0') => {
     setVersionTab(ver);
     setOfficialCategory('全部');
   };
@@ -298,7 +298,7 @@ export default function Voices() {
             >
               <span>🌟 官方音色库</span>
               <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 font-normal">
-                2.0 / 1.0
+                3.0 / 2.0 / 1.0
               </span>
             </button>
           </div>
@@ -551,8 +551,23 @@ export default function Voices() {
         <div className="mt-5 space-y-5 animate-fade-in">
           {/* 版本切换栏与价格说明 */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3.5 rounded-xl bg-zinc-50 dark:bg-[#16161a] border border-zinc-200/80 dark:border-zinc-800">
-            {/* 2.0 vs 1.0 分段切换器 */}
+            {/* 3.0 vs 2.0 vs 1.0 分段切换器 */}
             <div className="flex items-center p-1 rounded-xl bg-zinc-200/80 dark:bg-zinc-800/90 shrink-0 select-none">
+              <button
+                type="button"
+                onClick={() => handleVersionChange('3.0')}
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition ${
+                  versionTab === '3.0'
+                    ? 'bg-white dark:bg-[#202028] text-blue-600 dark:text-blue-400 shadow-sm font-semibold'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                }`}
+              >
+                <span>🚀 3.0 旗舰大模型</span>
+                <span className="text-[10px] bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 px-1.5 py-0.2 rounded font-normal">
+                  {OFFICIAL_VOICES_V3.length}个·最新
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => handleVersionChange('2.0')}
@@ -562,8 +577,8 @@ export default function Voices() {
                     : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
                 }`}
               >
-                <span>🌟 2.0 大模型音色</span>
-                <span className="text-[10px] bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 px-1.5 py-0.2 rounded font-normal">
+                <span>🌟 2.0 大模型</span>
+                <span className="text-[10px] px-1.5 py-0.2 text-zinc-500">
                   {OFFICIAL_VOICES_V2.length}个
                 </span>
               </button>
@@ -586,13 +601,17 @@ export default function Voices() {
 
             {/* 计费提示 */}
             <div className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-              {versionTab === '2.0' ? (
+              {versionTab === '3.0' ? (
                 <span className="text-blue-600 dark:text-blue-400">
-                  💡 Seed-TTS 2.0 大模型音色，按量计费 5.0 元/万字（购买资源包低至 2.8 元/万字）
+                  💡 Seed-TTS 3.0 旗舰大模型：全拟真多语言与情感演绎，支持行内表现力标签（Audio Tags，如耳语、笑声、呼喊等）
+                </span>
+              ) : versionTab === '2.0' ? (
+                <span className="text-zinc-600 dark:text-zinc-400">
+                  💡 Seed-TTS 2.0 大模型音色：超清自然叙事，按量计费 5.0 元/万字（购买资源包低至 2.8 元/万字）
                 </span>
               ) : (
                 <span className="text-zinc-600 dark:text-zinc-400">
-                  💡 BigTTS 1.0 经典基础音色，按量计费约 0.20 元/万字（经典高性价比）
+                  💡 BigTTS 1.0 经典基础音色：经典高性价比，按量计费约 0.20 元/万字
                 </span>
               )}
             </div>

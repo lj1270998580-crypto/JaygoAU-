@@ -852,10 +852,10 @@ export function WorkflowStudio({
                             {
                               id: `node_tts_${Date.now()}`,
                               type: 'voice_tts',
-                              name: 'Seed-TTS 2.0 语音合成',
+                              name: 'Seed-TTS 3.0 旗舰语音合成',
                               enabled: true,
                               config: {
-                                engine: 'seed-tts-2.0',
+                                engine: 'seed-tts-3.0',
                                 voiceId: '',
                                 voiceName: '根据导师人设自动匹配音色',
                                 emotion: 'default',
@@ -941,7 +941,7 @@ export function WorkflowStudio({
                               name: '批量高保真语音合成',
                               enabled: true,
                               config: {
-                                engine: 'seed-tts-2.0',
+                                engine: 'seed-tts-3.0',
                                 voiceId: '',
                                 voiceName: '默认高保真音色',
                                 emotion: 'default',

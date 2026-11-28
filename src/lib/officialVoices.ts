@@ -3,10 +3,24 @@ export interface OfficialVoice {
   name: string;        // 中文显示名
   gender?: '男' | '女';
   tag?: string;        // 语言/特色标签
-  version: '1.0' | '2.0';
+  version: '1.0' | '2.0' | '3.0';
 }
 
 export const OFFICIAL_VOICES: OfficialVoice[] = [
+  // ==========================================
+  // === 3.0 旗舰大模型音色 (Seed-TTS 3.0 / 全拟真情感与行内标签) ===
+  // ==========================================
+  { id: 'zh_female_vv_v3_uranus_bigtts', name: 'Vivi 3.0', gender: '女', tag: '旗舰灵动·全拟真', version: '3.0' },
+  { id: 'zh_male_m191_v3_uranus_bigtts', name: '云舟 3.0', gender: '男', tag: '磁性青年·自然叙事', version: '3.0' },
+  { id: 'zh_female_wenroumama_v3_uranus_bigtts', name: '温柔妈妈 3.0', gender: '女', tag: '治愈温和·倾诉', version: '3.0' },
+  { id: 'zh_male_xuanyijieshuo_v3_uranus_bigtts', name: '悬疑解说 3.0', gender: '男', tag: '影视解说·张力十足', version: '3.0' },
+  { id: 'zh_female_tianmeixiaoling_v3_uranus_bigtts', name: '甜美小玲 3.0', gender: '女', tag: '元气甜美·短视频', version: '3.0' },
+  { id: 'zh_male_yangguangxiaoge_v3_uranus_bigtts', name: '阳光小哥 3.0', gender: '男', tag: '活力播报·生活气息', version: '3.0' },
+  { id: 'zh_female_zhixingdajie_v3_uranus_bigtts', name: '知性大姐 3.0', gender: '女', tag: '干练知性·科普百科', version: '3.0' },
+  { id: 'zh_male_lengkugege_v3_uranus_bigtts', name: '冷酷哥哥 3.0', gender: '男', tag: '冷峻深沉·角色对白', version: '3.0' },
+  { id: 'en_female_dacey_v3_uranus_bigtts', name: 'Dacey 3.0', gender: '女', tag: '美式旗舰·自然真实', version: '3.0' },
+  { id: 'en_male_tim_v3_uranus_bigtts', name: 'Tim 3.0', gender: '男', tag: '美式质感·商务叙事', version: '3.0' },
+
   // ==========================================
   // === 2.0 大模型高表现力音色 (Seed-TTS 2.0) ===
   // ==========================================
@@ -100,13 +114,16 @@ export const OFFICIAL_VOICES: OfficialVoice[] = [
   { id: 'en_female_nadia_tips_emo_v2_mars_bigtts', name: 'Nadia', gender: '女', tag: '英式', version: '1.0' },
 ];
 
+export const OFFICIAL_VOICES_V3 = OFFICIAL_VOICES.filter((v) => v.version === '3.0');
 export const OFFICIAL_VOICES_V2 = OFFICIAL_VOICES.filter((v) => v.version === '2.0');
 export const OFFICIAL_VOICES_V1 = OFFICIAL_VOICES.filter((v) => v.version === '1.0');
 
-/** 根据音色 ID 判断应使用哪个资源：2.0 走 seed-tts-2.0，1.0 走 seed-tts-1.0 */
+/** 根据音色 ID 判断应使用哪个资源：3.0 走 seed-tts-3.0，2.0 走 seed-tts-2.0，1.0 走 seed-tts-1.0 */
 export function officialResourceId(voiceId: string): string {
   const v = OFFICIAL_VOICES.find((item) => item.id === voiceId);
+  if (v && v.version === '3.0') return 'seed-tts-3.0';
   if (v && v.version === '2.0') return 'seed-tts-2.0';
+  if (voiceId.includes('_v3_') || voiceId.endsWith('_v3') || voiceId.includes('3.0')) return 'seed-tts-3.0';
   if (voiceId.includes('uranus')) return 'seed-tts-2.0';
   return 'seed-tts-1.0';
 }
@@ -119,6 +136,7 @@ export function isOfficialVoice(id: string): boolean {
   return OFFICIAL_VOICES.some((v) => v.id === id);
 }
 
+const CATEGORIES_3_0 = ['3.0 女声', '3.0 男声', '3.0 英文特色'];
 const CATEGORIES_2_0 = ['2.0 女声', '2.0 男声', '2.0 英文特色'];
 
 const CATEGORIES_1_0 = [
@@ -132,7 +150,7 @@ const CATEGORIES_1_0 = [
   '客服',
 ];
 
-export function groupOfficialVoices(filterVersion?: '1.0' | '2.0'): { category: string; voices: OfficialVoice[] }[] {
+export function groupOfficialVoices(filterVersion?: '1.0' | '2.0' | '3.0'): { category: string; voices: OfficialVoice[] }[] {
   const list = filterVersion ? OFFICIAL_VOICES.filter((v) => v.version === filterVersion) : OFFICIAL_VOICES;
   const map = new Map<string, OfficialVoice[]>();
 
@@ -142,11 +160,24 @@ export function groupOfficialVoices(filterVersion?: '1.0' | '2.0'): { category: 
     map.get(cat)!.push(v);
   }
 
-  const order = filterVersion === '2.0' ? CATEGORIES_2_0 : filterVersion === '1.0' ? CATEGORIES_1_0 : [...CATEGORIES_2_0, ...CATEGORIES_1_0];
+  const order =
+    filterVersion === '3.0'
+      ? CATEGORIES_3_0
+      : filterVersion === '2.0'
+      ? CATEGORIES_2_0
+      : filterVersion === '1.0'
+      ? CATEGORIES_1_0
+      : [...CATEGORIES_3_0, ...CATEGORIES_2_0, ...CATEGORIES_1_0];
   return order.filter((c) => map.has(c)).map((c) => ({ category: c, voices: map.get(c)! }));
 }
 
 function inferCategory(v: OfficialVoice): string {
+  if (v.version === '3.0') {
+    if (v.id.startsWith('en_')) return '3.0 英文特色';
+    if (v.gender === '女') return '3.0 女声';
+    return '3.0 男声';
+  }
+
   if (v.version === '2.0') {
     if (v.id.startsWith('en_')) return '2.0 英文特色';
     if (v.gender === '女') return '2.0 女声';
@@ -193,3 +224,35 @@ function inferCategory(v: OfficialVoice): string {
   if (v.gender === '女') return '通用女声';
   return '通用男声';
 }
+
+// ====================================================================
+// === Seed-TTS 3.0 行内表现力与情绪控制标签 (Audio Tags) ===
+// ====================================================================
+export interface AudioTag {
+  tag: string;
+  label: string;
+  desc?: string;
+  category: 'emotion' | 'paralinguistic' | 'tone';
+}
+
+export const SEED_TTS_3_TAGS: AudioTag[] = [
+  // --- 情绪标签 ---
+  { tag: '[happy]', label: '😊 高兴', desc: '愉悦开朗的情绪演绎', category: 'emotion' },
+  { tag: '[excited]', label: '🎉 激动', desc: '兴奋激昂的语气', category: 'emotion' },
+  { tag: '[gentle]', label: '🌿 温柔', desc: '轻柔温和、舒缓治愈', category: 'emotion' },
+  { tag: '[sad]', label: '😢 悲伤', desc: '低落忧伤、倾诉感', category: 'emotion' },
+  { tag: '[angry]', label: '🔥 愤怒', desc: '情绪激烈、严厉斥责', category: 'emotion' },
+  { tag: '[fearful]', label: '😨 害怕', desc: '惊恐紧张、战战兢兢', category: 'emotion' },
+  { tag: '[surprised]', label: '😲 惊讶', desc: '不可思议、意外震惊', category: 'emotion' },
+
+  // --- 拟声与副语言（副语言发音） ---
+  { tag: '[whispering]', label: '🤫 耳语/悄悄话', desc: '极近麦克风的耳语呼吸声', category: 'paralinguistic' },
+  { tag: '[laughs]', label: '😆 大笑', desc: '自然发出的笑声', category: 'paralinguistic' },
+  { tag: '[chuckle]', label: '🤭 轻笑/偷笑', desc: '忍不住的短促笑意', category: 'paralinguistic' },
+  { tag: '[sighs]', label: '💨 叹气', desc: '呼气叹息声', category: 'paralinguistic' },
+  { tag: '[gasps]', label: '😮 倒吸气/吃惊', desc: '吸气停顿声', category: 'paralinguistic' },
+  { tag: '[shouting]', label: '📢 呐喊/呼喊', desc: '高亢嘹亮的呼喊', category: 'paralinguistic' },
+  { tag: '[sobbing]', label: '🥺 啜泣/抽泣', desc: '带哭腔的抽噎', category: 'paralinguistic' },
+  { tag: '[yawn]', label: '🥱 打哈欠', desc: '慵懒困倦的气息', category: 'paralinguistic' },
+  { tag: '[cough]', label: '🤧 轻咳', desc: '清嗓或轻咳一声', category: 'paralinguistic' },
+];

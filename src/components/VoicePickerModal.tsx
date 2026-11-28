@@ -14,7 +14,7 @@ interface Props {
 export default function VoicePickerModal({ isOpen, onClose, onSelect, currentVoiceId }: Props) {
   const { settings, showToast } = useStore();
   const [search, setSearch] = useState('');
-  const [versionTab, setVersionTab] = useState<'2.0' | '1.0'>('2.0');
+  const [versionTab, setVersionTab] = useState<'3.0' | '2.0' | '1.0'>('3.0');
   const [activeCategory, setActiveCategory] = useState('全部');
 
   const [previewId, setPreviewId] = useState<string | null>(null);
@@ -80,7 +80,7 @@ export default function VoicePickerModal({ isOpen, onClose, onSelect, currentVoi
   }, [officialGroups]);
 
   // 当切换版本时，如果当前选中的分类不在新分类列表中，重置为全部
-  const handleVersionChange = (ver: '2.0' | '1.0') => {
+  const handleVersionChange = (ver: '3.0' | '2.0' | '1.0') => {
     setVersionTab(ver);
     if (activeCategory !== '全部' && activeCategory !== '我的专属复刻') {
       setActiveCategory('全部');
@@ -97,7 +97,7 @@ export default function VoicePickerModal({ isOpen, onClose, onSelect, currentVoi
       tag?: string;
       gender?: string;
       category: string;
-      version?: '1.0' | '2.0';
+      version?: '1.0' | '2.0' | '3.0';
       ready: boolean;
       status?: number;
     }> = [];
@@ -173,7 +173,7 @@ export default function VoicePickerModal({ isOpen, onClose, onSelect, currentVoi
             <div>
               <h3 className="text-[15px] font-semibold text-zinc-900 dark:text-white leading-tight">选择配音音色</h3>
               <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-0.5">
-                {myVoices.length} 个专属复刻 · 官方支持 2.0 大模型音色与 1.0 经典音色自由切换
+                {myVoices.length} 个专属复刻 · 官方支持 3.0 旗舰大模型 / 2.0 / 1.0 音色自由切换
               </p>
             </div>
           </div>
@@ -226,6 +226,20 @@ export default function VoicePickerModal({ isOpen, onClose, onSelect, currentVoi
             <div className="flex items-center p-1 rounded-xl bg-zinc-200/80 dark:bg-zinc-800/90 shrink-0 select-none">
               <button
                 type="button"
+                onClick={() => handleVersionChange('3.0')}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition ${
+                  versionTab === '3.0'
+                    ? 'bg-white dark:bg-[#202028] text-blue-600 dark:text-blue-400 shadow-sm font-semibold'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
+                }`}
+              >
+                <span>🚀 3.0 旗舰</span>
+                <span className="text-[10px] bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 px-1 py-0.2 rounded font-normal">
+                  最新
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => handleVersionChange('2.0')}
                 className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition ${
                   versionTab === '2.0'
@@ -234,9 +248,6 @@ export default function VoicePickerModal({ isOpen, onClose, onSelect, currentVoi
                 }`}
               >
                 <span>🌟 2.0 大模型</span>
-                <span className="text-[10px] bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 px-1 py-0.2 rounded font-normal">
-                  推荐
-                </span>
               </button>
               <button
                 type="button"
