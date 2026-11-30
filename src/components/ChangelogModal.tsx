@@ -48,7 +48,7 @@ export function ChangelogModal({ open, onClose }: Props) {
       });
   }, [open]);
 
-  const currentVer = appVersion || '0.6.3';
+  const currentVer = appVersion || '0.7.60';
   const hasNewVer = Boolean(update.available && update.available.version !== currentVer);
 
   // 融合云端实时更新日志与本地记录

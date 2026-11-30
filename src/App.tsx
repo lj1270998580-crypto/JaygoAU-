@@ -321,7 +321,7 @@ function SystemStatusCapsule() {
                       {update.available.releaseNotes.trim()}
                     </div>
                   ) : (
-                    <span>优化剪映草稿官方动效/圆角/防重叠、专业时间轴平滑缩放、宽屏工作台分镜自适应等。</span>
+                    <span>豆包语音大模型升级 · 智能无缝容灾回退 · 支持 80+ 种行内表现力情绪标签与音色自适应。点击右上角“查看详情”查看完整更新说明。</span>
                   )}
                 </div>
 

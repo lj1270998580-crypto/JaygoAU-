@@ -61,10 +61,10 @@ export const FORMATS: { value: string; label: string }[] = [
 export const SAMPLE_RATES: number[] = [8000, 16000, 22050, 24000, 32000, 44100, 48000];
 
 export const RESOURCE_IDS: { value: string; label: string }[] = [
-  { value: 'seed-tts-3.0', label: '豆包语音合成 3.0（最新旗舰 · 全拟真高表现力）' },
-  { value: 'seed-icl-3.0', label: '声音复刻 3.0（最新多语种端到端克隆）' },
-  { value: 'seed-tts-2.0', label: '豆包语音合成 2.0（官方音色）' },
-  { value: 'seed-icl-2.0', label: '声音复刻 2.0（ICL 2.0 / V3）' },
-  { value: 'seed-tts-1.0', label: '豆包语音合成 1.0（官方音色）' },
-  { value: 'seed-icl-1.0', label: '声音复刻 1.0（ICL 1.0）' },
+  { value: 'seed-tts-2.0', label: '豆包语音合成 2.0（默认推荐 · 旗舰高表现力）' },
+  { value: 'seed-tts-3.0', label: '豆包语音合成 3.0（最新旗舰 · 未开通自动降级 2.0）' },
+  { value: 'seed-icl-2.0', label: '声音复刻 2.0（ICL 2.0 / V3 默认推荐）' },
+  { value: 'seed-icl-3.0', label: '声音复刻 3.0（最新多语种 · 未开通自动降级 2.0）' },
+  { value: 'seed-tts-1.0', label: '豆包语音合成 1.0（经典官方基础音色）' },
+  { value: 'seed-icl-1.0', label: '声音复刻 1.0（经典克隆音色）' },
 ];

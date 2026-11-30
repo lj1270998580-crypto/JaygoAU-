@@ -124,8 +124,8 @@ type Settings = {
 
 const DEFAULT_SETTINGS: Settings = {
   outputDir: '',
-  resourceId: 'seed-icl-3.0',
-  officialResourceId: 'seed-tts-3.0',
+  resourceId: 'seed-icl-2.0',
+  officialResourceId: 'seed-tts-2.0',
   defaultFormat: 'mp3',
   defaultSampleRate: 24000,
   speed: 1.0,
@@ -1016,19 +1016,20 @@ ipcMain.handle('synthesize', async (e, args: {
 }) => {
   const key = getApiKey();
   const isOfficial = args.official === true;
+  const cleanSpeakerId = (args.speakerId || '').replace('_v3_', '_');
   let resourceId: string;
   if (isOfficial) {
     if (args.resourceId) {
       resourceId = args.resourceId;
     } else if (args.speakerId.includes('_v3_') || args.speakerId.endsWith('_v3') || args.speakerId.includes('3.0')) {
       resourceId = 'seed-tts-3.0';
-    } else if (args.speakerId.includes('uranus')) {
-      resourceId = 'seed-tts-2.0';
+    } else if (cleanSpeakerId.includes('uranus')) {
+      resourceId = settings.officialResourceId || 'seed-tts-2.0';
     } else {
-      resourceId = settings.officialResourceId || 'seed-tts-3.0';
+      resourceId = 'seed-tts-1.0';
     }
   } else {
-    resourceId = args.resourceId || settings.resourceId || 'seed-icl-3.0';
+    resourceId = args.resourceId || settings.resourceId || 'seed-icl-2.0';
   }
   const format = args.format || settings.defaultFormat;
   const speechRate = Math.round((args.speed - 1) * 100);
@@ -1046,7 +1047,7 @@ ipcMain.handle('synthesize', async (e, args: {
     audio_params: audioParams,
   };
   // V3 流式接口：音色统一通过 speaker 传入，官方/克隆由 Resource-Id 区分
-  reqParams.speaker = args.speakerId;
+  reqParams.speaker = cleanSpeakerId;
   if (!isOfficial) {
     // 声音复刻克隆音色：若为 3.0 则使用 3.0 模型，否则 2.0
     if (resourceId === 'seed-icl-3.0' || resourceId === 'seed-tts-3.0') {
@@ -1063,7 +1064,7 @@ ipcMain.handle('synthesize', async (e, args: {
     req_params: reqParams,
   };
 
-  const res = await fetch(SYNTH_URL, {
+  let res = await fetch(SYNTH_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1076,7 +1077,35 @@ ipcMain.handle('synthesize', async (e, args: {
 
   if (!res.ok || !res.body) {
     const t = await res.text().catch(() => '');
-    throw new Error(`合成请求失败(${res.status}): ${t.slice(0, 200)}`);
+    const isResourceDenied = (res.status === 403 || res.status === 400) && (t.includes('45000030') || t.includes('not granted') || t.includes('seed-tts-3.0') || t.includes('seed-icl-3.0'));
+    if (isResourceDenied && (resourceId === 'seed-tts-3.0' || resourceId === 'seed-icl-3.0')) {
+      const fallbackResource = isOfficial ? 'seed-tts-2.0' : 'seed-icl-2.0';
+      console.warn(`[TTS 容灾降级] 检测到当前账号未开通 ${resourceId}，正在自动平滑重试降级至 ${fallbackResource}...`);
+      resourceId = fallbackResource;
+      if (isOfficial) {
+        delete reqParams.model;
+      } else {
+        reqParams.model = 'seed-tts-2.0-expressive';
+      }
+      res = await fetch(SYNTH_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Api-Key': key,
+          'X-Api-Resource-Id': fallbackResource,
+          'X-Api-Request-Id': uuid(),
+        },
+        body: JSON.stringify({
+          user: { uid: `jaygo_${Date.now()}` },
+          req_params: reqParams,
+        }),
+      });
+    }
+
+    if (!res.ok || !res.body) {
+      const errText = res.ok ? '' : await res.text().catch(() => '');
+      throw new Error(`合成请求失败(${res.status}): ${(errText || t).slice(0, 200)}`);
+    }
   }
 
   const outDir = settings.outputDir || path.join(app.getPath('userData'), 'audio');
@@ -1137,17 +1166,18 @@ ipcMain.handle('synthesize', async (e, args: {
 ipcMain.handle('previewVoice', async (_e, args: { speakerId: string; official?: boolean }) => {
   const key = getApiKey();
   const isOfficial = args.official === true;
+  const cleanSpeakerId = (args.speakerId || '').replace('_v3_', '_');
   let resourceId: string;
   if (isOfficial) {
     if (args.speakerId.includes('_v3_') || args.speakerId.endsWith('_v3') || args.speakerId.includes('3.0')) {
       resourceId = 'seed-tts-3.0';
-    } else if (args.speakerId.includes('uranus')) {
-      resourceId = 'seed-tts-2.0';
+    } else if (cleanSpeakerId.includes('uranus')) {
+      resourceId = settings.officialResourceId || 'seed-tts-2.0';
     } else {
-      resourceId = settings.officialResourceId || 'seed-tts-3.0';
+      resourceId = 'seed-tts-1.0';
     }
   } else {
-    resourceId = settings.resourceId || 'seed-icl-3.0';
+    resourceId = settings.resourceId || 'seed-icl-2.0';
   }
 
   const reqParams: any = {
@@ -1156,7 +1186,7 @@ ipcMain.handle('previewVoice', async (_e, args: { speakerId: string; official?: 
     audio_params: { format: 'mp3', sample_rate: 24000 },
   };
   // V3 流式接口：音色统一通过 speaker 传入，官方/克隆由 Resource-Id 区分
-  reqParams.speaker = args.speakerId;
+  reqParams.speaker = cleanSpeakerId;
   if (!isOfficial) {
     if (resourceId === 'seed-icl-3.0' || resourceId === 'seed-tts-3.0') {
       reqParams.model = 'seed-tts-3.0-expressive';
@@ -1167,7 +1197,7 @@ ipcMain.handle('previewVoice', async (_e, args: { speakerId: string; official?: 
     reqParams.model = 'seed-tts-3.0-expressive';
   }
 
-  const res = await fetch(SYNTH_URL, {
+  let res = await fetch(SYNTH_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1180,13 +1210,38 @@ ipcMain.handle('previewVoice', async (_e, args: { speakerId: string; official?: 
 
   if (!res.ok || !res.body) {
     const t = await res.text().catch(() => '');
-    throw new Error(`试听请求失败(${res.status}): ${t.slice(0, 200)}`);
+    const isResourceDenied = (res.status === 403 || res.status === 400) && (t.includes('45000030') || t.includes('not granted') || t.includes('seed-tts-3.0') || t.includes('seed-icl-3.0'));
+    if (isResourceDenied && (resourceId === 'seed-tts-3.0' || resourceId === 'seed-icl-3.0')) {
+      const fallbackResource = isOfficial ? 'seed-tts-2.0' : 'seed-icl-2.0';
+      console.warn(`[试听 容灾降级] 检测到当前账号未开通 ${resourceId}，正在自动平滑重试降级至 ${fallbackResource}...`);
+      resourceId = fallbackResource;
+      if (isOfficial) {
+        delete reqParams.model;
+      } else {
+        reqParams.model = 'seed-tts-2.0-expressive';
+      }
+      res = await fetch(SYNTH_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Api-Key': key,
+          'X-Api-Resource-Id': fallbackResource,
+          'X-Api-Request-Id': uuid(),
+        },
+        body: JSON.stringify({ user: { uid: `jaygo_${Date.now()}` }, req_params: reqParams }),
+      });
+    }
+
+    if (!res.ok || !res.body) {
+      const errText = res.ok ? '' : await res.text().catch(() => '');
+      throw new Error(`试听请求失败(${res.status}): ${(errText || t).slice(0, 200)}`);
+    }
   }
 
   // 覆盖式写入临时目录，避免文件堆积
   const previewDir = path.join(app.getPath('temp'), 'jaygo-preview');
   fs.mkdirSync(previewDir, { recursive: true });
-  const safeId = args.speakerId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeId = cleanSpeakerId.replace(/[^a-zA-Z0-9_-]/g, '_');
   const outPath = path.join(previewDir, `preview_${safeId}.mp3`);
   const out = fs.createWriteStream(outPath);
 

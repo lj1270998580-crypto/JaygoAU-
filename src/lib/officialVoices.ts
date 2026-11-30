@@ -118,22 +118,24 @@ export const OFFICIAL_VOICES_V3 = OFFICIAL_VOICES.filter((v) => v.version === '3
 export const OFFICIAL_VOICES_V2 = OFFICIAL_VOICES.filter((v) => v.version === '2.0');
 export const OFFICIAL_VOICES_V1 = OFFICIAL_VOICES.filter((v) => v.version === '1.0');
 
-/** 根据音色 ID 判断应使用哪个资源：3.0 走 seed-tts-3.0，2.0 走 seed-tts-2.0，1.0 走 seed-tts-1.0 */
-export function officialResourceId(voiceId: string): string {
+/** 根据音色 ID 判断应使用哪个资源：3.0 走 seed-tts-3.0，uranus 大模型音色走设置或默认 2.0，1.0 走 seed-tts-1.0 */
+export function officialResourceId(voiceId: string, userChoice?: string): string {
   const v = OFFICIAL_VOICES.find((item) => item.id === voiceId);
   if (v && v.version === '3.0') return 'seed-tts-3.0';
-  if (v && v.version === '2.0') return 'seed-tts-2.0';
+  if (v && v.version === '2.0') return userChoice || 'seed-tts-2.0';
   if (voiceId.includes('_v3_') || voiceId.endsWith('_v3') || voiceId.includes('3.0')) return 'seed-tts-3.0';
-  if (voiceId.includes('uranus')) return 'seed-tts-2.0';
+  if (voiceId.includes('uranus')) return userChoice || 'seed-tts-2.0';
   return 'seed-tts-1.0';
 }
 
 export function officialVoiceById(id: string): OfficialVoice | undefined {
-  return OFFICIAL_VOICES.find((v) => v.id === id);
+  const cleanId = id.replace('_v3_', '_');
+  return OFFICIAL_VOICES.find((v) => v.id === id || v.id === cleanId);
 }
 
 export function isOfficialVoice(id: string): boolean {
-  return OFFICIAL_VOICES.some((v) => v.id === id);
+  const cleanId = id.replace('_v3_', '_');
+  return OFFICIAL_VOICES.some((v) => v.id === id || v.id === cleanId);
 }
 
 const CATEGORIES_3_0 = ['3.0 女声', '3.0 男声', '3.0 英文特色'];
