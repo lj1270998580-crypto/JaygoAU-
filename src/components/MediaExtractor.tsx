@@ -11,7 +11,7 @@ interface ExtractHistoryItem {
 const STORAGE_KEY = 'jaygo_media_extract_history';
 
 export default function MediaExtractor() {
-  const { settings, patchSettings, showToast, setTab, setPendingTranscribe } = useStore();
+  const { settings, patchSettings, refreshSettings, showToast, setTab, setPendingTranscribe } = useStore();
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
   const [currentMedia, setCurrentMedia] = useState<ParsedMediaInfo | null>(null);
@@ -21,8 +21,12 @@ export default function MediaExtractor() {
   const [downloadProgressInfo, setDownloadProgressInfo] = useState<{ pct: number; detail?: string } | null>(null);
   const [biliCookieModalOpen, setBiliCookieModalOpen] = useState(false);
   const [biliCookieInput, setBiliCookieInput] = useState(settings?.bilibiliCookie || '');
+  const [xhsModalOpen, setXhsModalOpen] = useState(false);
+  const [xhsCookieInput, setXhsCookieInput] = useState(settings?.xhsCookie || '');
+  const [xhsLoggingIn, setXhsLoggingIn] = useState(false);
   const [lastSavedPath, setLastSavedPath] = useState<string | null>(null);
   const [extractError, setExtractError] = useState<string | null>(null);
+  const [isXhsAuthError, setIsXhsAuthError] = useState(false);
   const [history, setHistory] = useState<ExtractHistoryItem[]>([]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -114,11 +118,12 @@ export default function MediaExtractor() {
     setActiveImageIndex(0);
     setLastSavedPath(null);
     setExtractError(null);
+    setIsXhsAuthError(false);
 
     const timeoutPromise = new Promise<never>((_, reject) => {
       setTimeout(() => {
-        reject(new Error('解析请求超时（超过 12 秒），目标服务器响应过慢或连接受阻，请检查网络或稍后重试'));
-      }, 12000);
+        reject(new Error('解析请求超时（超过 28 秒），目标服务器响应过慢或连接受阻，请检查网络或稍后重试'));
+      }, 28000);
     });
 
     try {
@@ -133,11 +138,38 @@ export default function MediaExtractor() {
       saveHistory(res);
       showToast(`成功解析来自「${res.platformName}」的作品！`, 'ok');
     } catch (err: any) {
-      const errMsg = err?.message || '解析失败，请检查链接或网络';
-      setExtractError(errMsg);
-      showToast(errMsg, 'err');
+      const rawMsg = err?.message || '解析失败，请检查链接或网络';
+      const needsXhsLogin = rawMsg.includes('XHS_LOGIN_REQUIRED:');
+      const cleanMsg = rawMsg.replace(/.*?XHS_LOGIN_REQUIRED:\s*/, '');
+      setIsXhsAuthError(needsXhsLogin);
+      setExtractError(cleanMsg);
+      showToast(cleanMsg, 'err');
     } finally {
       setLoading(false);
+    }
+  };
+
+  // 一键打开小红书内置扫码登录窗口，登录成功后自动回填状态并重试解析当前链接
+  const handleXhsQrLogin = async () => {
+    if (xhsLoggingIn) return;
+    setXhsLoggingIn(true);
+    try {
+      const res = await (window as any).JaygoAPI.openXhsLogin();
+      if (res?.ok && res?.loggedIn) {
+        await refreshSettings();
+        setXhsModalOpen(false);
+        setIsXhsAuthError(false);
+        showToast(`小红书账号（${res.nickname || '已登录'}）授权成功！`, 'ok');
+        if (inputText.trim()) {
+          handleExtract(inputText);
+        }
+      } else if (res?.canceled) {
+        showToast('已取消小红书扫码登录', 'info');
+      }
+    } catch (err: any) {
+      showToast(`小红书扫码登录失败: ${err?.message || '未知错误'}`, 'err');
+    } finally {
+      setXhsLoggingIn(false);
     }
   };
 
@@ -156,6 +188,7 @@ export default function MediaExtractor() {
 
       const res = await (window as any).JaygoAPI.downloadExtractedImage({
         imageUrl: targetUrl,
+        fallbackUrl: currentMedia.images[index],
         defaultName: `${safeTitle}_${pad}`,
       });
 
@@ -181,6 +214,7 @@ export default function MediaExtractor() {
 
       const res = await (window as any).JaygoAPI.downloadAllExtractedImages({
         images: activeImages,
+        fallbackImages: currentMedia.images,
         title: currentMedia.title || 'images',
       });
 
@@ -286,7 +320,28 @@ export default function MediaExtractor() {
               支持一键解析微信视频号、抖音、哔哩哔哩、快手、小红书与网络音视频直链 · 提取无水印原片 · 抽取 MP3 原声 · 直达文案转写
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+            <button
+              type="button"
+              onClick={() => {
+                setXhsCookieInput(settings?.xhsCookie || '');
+                setXhsModalOpen(true);
+              }}
+              className={`px-2.5 py-1 rounded-lg border transition flex items-center gap-1.5 cursor-pointer text-xs font-medium shadow-2xs ${
+                settings?.xhsLoggedIn || settings?.xhsCookie
+                  ? 'bg-emerald-50 hover:bg-emerald-100/80 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/60'
+                  : 'bg-rose-50 hover:bg-rose-100/80 dark:bg-rose-950/40 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/60'
+              }`}
+              title="配置小红书扫码登录或 Cookie，解锁网页版及任意分享链接解析"
+            >
+              <span>📕</span>
+              <span>
+                小红书授权{' '}
+                {settings?.xhsLoggedIn || settings?.xhsCookie
+                  ? `(已登录${settings?.xhsNickname ? '·' + settings.xhsNickname : ''})`
+                  : '(网页版推荐)'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -400,19 +455,44 @@ export default function MediaExtractor() {
         </div>
 
         {extractError && (
-          <div className="mt-3.5 p-3 rounded-xl bg-rose-50/90 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 flex items-center justify-between gap-3 text-xs text-rose-600 dark:text-rose-300 animate-fade-in">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="mt-3.5 p-3 rounded-xl bg-rose-50/90 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-600 dark:text-rose-300 animate-fade-in">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <span className="shrink-0 text-sm">⚠️</span>
-              <span className="truncate font-medium">{extractError}</span>
+              <span className="font-medium break-words">{extractError}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => handleExtract()}
-              className="shrink-0 px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition shadow-xs flex items-center gap-1"
-            >
-              <span>🔄</span>
-              <span>重新解析</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {isXhsAuthError && (
+                <>
+                  <button
+                    type="button"
+                    disabled={xhsLoggingIn}
+                    onClick={handleXhsQrLogin}
+                    className="px-3 py-1 rounded-lg bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 text-white text-xs font-semibold transition shadow-xs flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                  >
+                    <span>📱</span>
+                    <span>{xhsLoggingIn ? '等待扫码中…' : '一键扫码登录小红书'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setXhsCookieInput(settings?.xhsCookie || '');
+                      setXhsModalOpen(true);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950 text-xs font-medium transition cursor-pointer"
+                  >
+                    粘贴 Cookie
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => handleExtract()}
+                className="shrink-0 px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium transition shadow-xs flex items-center gap-1 cursor-pointer"
+              >
+                <span>🔄</span>
+                <span>重新解析</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -791,6 +871,41 @@ export default function MediaExtractor() {
                           </>
                         )}
                       </button>
+
+                      {currentMedia.liveVideos?.[activeImageIndex] && (
+                        <button
+                          type="button"
+                          disabled={Boolean(downloadingType)}
+                          onClick={async () => {
+                            const lvUrl = currentMedia.liveVideos?.[activeImageIndex];
+                            if (!lvUrl) return;
+                            setDownloadingType('video');
+                            try {
+                              const res = await (window as any).JaygoAPI.downloadExtractedMedia({
+                                mediaInfo: {
+                                  ...currentMedia,
+                                  title: `${currentMedia.title || 'livephoto'}_${String(activeImageIndex + 1).padStart(2, '0')}_实况`,
+                                  videoUrl: lvUrl,
+                                },
+                                type: 'video',
+                                selectedVideoUrl: lvUrl,
+                              });
+                              if (res?.path) {
+                                setLastSavedPath(res.path);
+                                showToast(`第 ${activeImageIndex + 1} 张实况动图视频已保存！`, 'ok');
+                              }
+                            } catch (err: any) {
+                              showToast(`保存实况视频失败: ${err?.message || '未知错误'}`, 'err');
+                            } finally {
+                              setDownloadingType(null);
+                            }
+                          }}
+                          className="px-4 py-2.5 rounded-xl text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 disabled:opacity-50 transition flex items-center gap-2 shadow-2xs"
+                        >
+                          <span>🎞️</span>
+                          <span>下载实况视频 (第 {activeImageIndex + 1} 张)</span>
+                        </button>
+                      )}
                     </>
                   )}
 
@@ -1071,6 +1186,121 @@ export default function MediaExtractor() {
                   className="px-4 py-1.5 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 transition shadow-xs"
                 >
                   保存设置
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 小红书账号授权与扫码登录弹窗 */}
+      {xhsModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#18181c] border border-zinc-200 dark:border-zinc-800 p-6 shadow-2xl animate-scale-in">
+            <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
+              <div className="flex items-center gap-2">
+                <span className="text-xl">📕</span>
+                <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">
+                  小红书账号授权与网页版解析配置
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setXhsModalOpen(false)}
+                className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 text-sm p-1 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <div className="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50 text-xs text-rose-900 dark:text-rose-200 leading-relaxed space-y-2.5">
+                <div className="font-semibold flex items-center justify-between">
+                  <span>✨ 推荐方式：内置安全窗口一键扫码登录</span>
+                  {(settings?.xhsLoggedIn || settings?.xhsCookie) && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 font-semibold">
+                      当前已授权{settings?.xhsNickname ? `：${settings.xhsNickname}` : ''}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11.5px] text-rose-800/85 dark:text-rose-300/85">
+                  小红书网页端（<code className="font-mono">discovery/item</code>、<code className="font-mono">explore</code>）目前强制要求登录态才可浏览完整内容。扫码登录后凭证仅加密保存于您本地，一键通吃网页版与 App 分享链接。
+                </p>
+                <button
+                  type="button"
+                  disabled={xhsLoggingIn}
+                  onClick={handleXhsQrLogin}
+                  className="w-full py-2 rounded-xl text-xs font-semibold text-white bg-gradient-to-r from-rose-500 to-pink-600 hover:from-rose-600 hover:to-pink-700 transition shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {xhsLoggingIn ? (
+                    <>
+                      <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                      <span>登录窗口已打开，请扫码完成授权…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>📱</span>
+                      <span>{settings?.xhsLoggedIn ? '切换账号 / 重新扫码登录' : '一键打开小红书扫码登录'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+                  方式二：手动粘贴浏览器小红书 Cookie（可选）
+                </label>
+                <textarea
+                  rows={3}
+                  value={xhsCookieInput}
+                  onChange={(e) => setXhsCookieInput(e.target.value)}
+                  placeholder="例如：web_session=xxxxxx; a1=xxxxxx; webId=xxxxxx; ..."
+                  className="w-full rounded-xl bg-zinc-50 dark:bg-[#101014] border border-zinc-200 dark:border-zinc-800 p-3 text-xs font-mono text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-rose-500/30 focus:border-rose-500 transition resize-none"
+                />
+                <p className="text-[11px] text-zinc-400 mt-1">
+                  获取方法：在浏览器登录 xiaohongshu.com，按 F12 打开开发者工具 →「网络/Network」→ 任选请求复制 Request Headers 中的 Cookie 值。
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 pt-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+              {settings?.xhsLoggedIn || settings?.xhsCookie ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await (window as any).JaygoAPI.clearXhsLogin();
+                    await refreshSettings();
+                    setXhsCookieInput('');
+                    showToast('已退出并清除小红书本地登录会话', 'info');
+                  }}
+                  className="text-xs text-rose-500 hover:text-rose-600 px-2 py-1 rounded transition cursor-pointer"
+                >
+                  退出并清除授权
+                </button>
+              ) : <div />}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setXhsModalOpen(false)}
+                  className="px-3.5 py-1.5 rounded-xl text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
+                >
+                  关闭
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const trimmed = xhsCookieInput.trim();
+                    await patchSettings({
+                      xhsCookie: trimmed,
+                      xhsLoggedIn: Boolean(trimmed),
+                    });
+                    setXhsModalOpen(false);
+                    showToast('小红书 Cookie 凭证保存成功！', 'ok');
+                  }}
+                  className="px-4 py-1.5 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 transition shadow-xs"
+                >
+                  保存 Cookie
                 </button>
               </div>
             </div>

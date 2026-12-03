@@ -64,9 +64,9 @@ const EMAIL_CFG = {
   host: process.env.EMAIL_HOST || 'smtp.qq.com',
   port: Number(process.env.EMAIL_PORT || 465),
   secure: process.env.EMAIL_SECURE !== 'false',
-  user: process.env.EMAIL_USER || '1270998580@qq.com',
-  pass: process.env.EMAIL_PASS || 'kvpigdjhotzubagh',
-  to: process.env.EMAIL_TO || '1270998580@qq.com',
+  user: process.env.EMAIL_USER || '',
+  pass: process.env.EMAIL_PASS || '',
+  to: process.env.EMAIL_TO || '',
 };
 
 let mailTransporter = null;
@@ -100,11 +100,43 @@ fsp.mkdir(CFG.uploadDir, { recursive: true }).catch((e) => {
 
 // key -> { token, expiresAt, contentType }
 const tickets = new Map();
+// ip:bucket -> number[] (最近 60 秒请求时间戳，用于轻量防刷限流)
+const rateBuckets = new Map();
 
-// 周期性清理：过期票据 + 超期文件
+function checkRateLimit(req, bucket, maxPerMin) {
+  const rawIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').toString();
+  const ip = rawIp.split(',')[0].trim();
+  const key = `${ip}:${bucket}`;
+  const now = Date.now();
+  const cutoff = now - 60000;
+  const arr = (rateBuckets.get(key) || []).filter((ts) => ts > cutoff);
+  if (arr.length >= maxPerMin) {
+    return false;
+  }
+  arr.push(now);
+  rateBuckets.set(key, arr);
+  return true;
+}
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// 周期性清理：过期票据 + 超期文件 + 限流桶
 setInterval(() => {
   const now = Date.now();
   for (const [k, t] of tickets) if (t.expiresAt < now) tickets.delete(k);
+  const cutoff = now - 60000;
+  for (const [k, arr] of rateBuckets) {
+    const fresh = arr.filter((ts) => ts > cutoff);
+    if (fresh.length === 0) rateBuckets.delete(k);
+    else rateBuckets.set(k, fresh);
+  }
   fsp.readdir(CFG.uploadDir).then((files) => {
     for (const f of files) {
       const fp = path.join(CFG.uploadDir, f);
@@ -267,6 +299,9 @@ const server = http.createServer(async (req, res) => {
 
     // 用户反馈中心提交 (POST)
     if (p === '/api/jaygo-au/feedback' && req.method === 'POST') {
+      if (!checkRateLimit(req, 'feedback', 10)) {
+        return sendJson(res, 429, { error: '提交过于频繁，请 1 分钟后再试' });
+      }
       const body = await readJsonBody(req).catch(() => ({}));
       const { type = '用户反馈', title = '', content = '', contact = '', systemInfo = {} } = body;
 
@@ -301,7 +336,7 @@ const server = http.createServer(async (req, res) => {
         console.error('[Feedback] 写入本地备份失败:', err);
       }
 
-      // 发送邮件到 1270998580@qq.com
+      // 发送邮件到开发者邮箱
       let mailSent = false;
       let mailError = null;
       if (mailTransporter) {
@@ -315,17 +350,17 @@ const server = http.createServer(async (req, res) => {
               </div>
               <div style="padding: 24px 28px; color: #1f2937;">
                 <div style="margin-bottom: 16px; display: inline-block; padding: 4px 12px; background: #eff6ff; color: #2563eb; border-radius: 9999px; font-size: 12px; font-weight: 600;">
-                  问题分类：${type}
+                  问题分类：${escapeHtml(type)}
                 </div>
-                ${record.title ? `<div style="font-size: 16px; font-weight: 700; color: #111827; margin-bottom: 12px;">${record.title}</div>` : ''}
+                ${record.title ? `<div style="font-size: 16px; font-weight: 700; color: #111827; margin-bottom: 12px;">${escapeHtml(record.title)}</div>` : ''}
                 <div style="background: #f9fafb; border: 1px solid #f3f4f6; border-radius: 12px; padding: 16px; font-size: 14px; line-height: 1.6; color: #374151; white-space: pre-wrap; margin-bottom: 20px;">
-${record.content}
+${escapeHtml(record.content)}
                 </div>
                 <div style="border-top: 1px solid #f3f4f6; padding-top: 16px; font-size: 13px; color: #6b7280; line-height: 1.8;">
-                  <div><strong>👤 用户联系方式：</strong>${record.contact || '未留下联系方式'}</div>
-                  <div><strong>💻 软件版本：</strong>${sys.appVersion || 'Jaygo AU v0.7.54'}</div>
-                  <div><strong>🖥️ 运行平台：</strong>${sys.platform || sys.userAgent || 'Windows'}</div>
-                  <div><strong>🌐 IP / 提交时间：</strong>${record.ip} · ${new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}</div>
+                  <div><strong>👤 用户联系方式：</strong>${escapeHtml(record.contact || '未留下联系方式')}</div>
+                  <div><strong>💻 软件版本：</strong>${escapeHtml(sys.appVersion || 'Jaygo AU')}</div>
+                  <div><strong>🖥️ 运行平台：</strong>${escapeHtml(sys.platform || sys.userAgent || 'Windows')}</div>
+                  <div><strong>🌐 IP / 提交时间：</strong>${escapeHtml(record.ip)} · ${escapeHtml(new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }))}</div>
                 </div>
               </div>
               <div style="background: #f9fafb; padding: 14px 28px; border-top: 1px solid #e5e7eb; font-size: 12px; color: #9ca3af; text-align: center;">
@@ -336,7 +371,7 @@ ${record.content}
           await mailTransporter.sendMail({
             from: `"Jaygo AU 反馈中心" <${EMAIL_CFG.user}>`,
             to: EMAIL_CFG.to,
-            subject: `【Jaygo AU 反馈】${type}: ${record.title || record.content.slice(0, 25)}`,
+            subject: `【Jaygo AU 反馈】${String(type).slice(0, 20)}: ${(record.title || record.content).slice(0, 30)}`,
             html,
           });
           mailSent = true;
@@ -361,6 +396,9 @@ ${record.content}
 
     // 微信视频号提取中转代理 (POST)
     if (p === '/api/jaygo-au/extract/weixin' && req.method === 'POST') {
+      if (!checkRateLimit(req, 'weixin_extract', 30)) {
+        return sendJson(res, 429, { error: '解析请求过于频繁，请稍候再试' });
+      }
       const body = await readJsonBody(req).catch(() => ({}));
       const { url: weixinUrl } = body;
       if (!weixinUrl || typeof weixinUrl !== 'string') {

@@ -65,6 +65,10 @@ export type Settings = {
   sensenovaRoutingMode?: 'smart' | 'standard' | 'infographic';
   // ---- 哔哩哔哩画质增强配置 (SESSDATA Cookie) ----
   bilibiliCookie?: string;
+  // ---- 小红书账号授权配置 (内置扫码登录 / Cookie) ----
+  xhsCookie?: string;
+  xhsLoggedIn?: boolean;
+  xhsNickname?: string;
 };
 
 export type SynthProgress = { stage: 'streaming' | 'done'; pct: number; bytes: number };
@@ -221,6 +225,16 @@ const api = {
   }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('delete-illustration-history', args),
   // ---- 多平台媒体/短视频无水印提取 ----
   extractMedia: (input: string) => ipcRenderer.invoke('extract-media', input),
+  openXhsLogin: (): Promise<{
+    ok: boolean;
+    loggedIn: boolean;
+    canceled?: boolean;
+    nickname?: string;
+    userId?: string;
+    cookie?: string;
+    settings?: Settings;
+  }> => ipcRenderer.invoke('open-xhs-login'),
+  clearXhsLogin: (): Promise<Settings> => ipcRenderer.invoke('clear-xhs-login'),
   downloadExtractedMedia: (args: {
     mediaInfo: any;
     type: 'video' | 'audio';
@@ -233,9 +247,9 @@ const api = {
     ipcRenderer.on('download-media-progress', listener);
     return () => ipcRenderer.removeListener('download-media-progress', listener);
   },
-  downloadExtractedImage: (args: { imageUrl: string; defaultName?: string }) =>
+  downloadExtractedImage: (args: { imageUrl: string; fallbackUrl?: string; defaultName?: string }) =>
     ipcRenderer.invoke('download-extracted-image', args),
-  downloadAllExtractedImages: (args: { images: string[]; title: string }) =>
+  downloadAllExtractedImages: (args: { images: string[]; fallbackImages?: string[]; title: string }) =>
     ipcRenderer.invoke('download-all-extracted-images', args),
   extractMediaForTranscribe: (args: { mediaInfo: any }) =>
     ipcRenderer.invoke('extract-media-for-transcribe', args),

@@ -1,28 +1,40 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, lazy, Suspense, type ReactNode } from 'react';
 import { useStore, type Tab } from './store';
 import { api } from './lib/ipc';
 import BrandLogo from './components/BrandLogo';
-import Clone from './components/Clone';
-import Voices from './components/Voices';
-import Synthesize from './components/Synthesize';
-import Library from './components/Library';
-import Settings from './components/Settings';
-import Transcribe from './components/Transcribe';
-import AvatarStudio from './components/AvatarStudio';
-import MediaExtractor from './components/MediaExtractor';
-import VideoIllustrator from './components/VideoIllustrator';
-import TalkEditor from './components/TalkEditor';
-import { ScriptStudio } from './components/ScriptStudio';
-import { WorkflowStudio } from './components/WorkflowStudio';
-import { ModelHubModal } from './components/ModelHubModal';
-import { ChangelogModal } from './components/ChangelogModal';
-import { CommunityModal } from './components/CommunityModal';
-import { FeedbackModal } from './components/FeedbackModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Users, MessageSquarePlus } from 'lucide-react';
 import { getWorkflowProjects } from './lib/workflowStorage';
 import { isCronMatch } from './lib/cronHelper';
 import { executeWorkflowProject } from './lib/workflowRunner';
 import type { WorkflowProject } from './lib/workflowTypes';
+
+// 路由级按需懒加载：大幅缩减冷启动首屏 JS 包体，各重型工作台在首次切换时才解析加载
+const Clone = lazy(() => import('./components/Clone'));
+const Voices = lazy(() => import('./components/Voices'));
+const Synthesize = lazy(() => import('./components/Synthesize'));
+const Library = lazy(() => import('./components/Library'));
+const Settings = lazy(() => import('./components/Settings'));
+const Transcribe = lazy(() => import('./components/Transcribe'));
+const AvatarStudio = lazy(() => import('./components/AvatarStudio'));
+const MediaExtractor = lazy(() => import('./components/MediaExtractor'));
+const VideoIllustrator = lazy(() => import('./components/VideoIllustrator'));
+const TalkEditor = lazy(() => import('./components/TalkEditor'));
+const ScriptStudio = lazy(() => import('./components/ScriptStudio').then((m) => ({ default: m.ScriptStudio })));
+const WorkflowStudio = lazy(() => import('./components/WorkflowStudio').then((m) => ({ default: m.WorkflowStudio })));
+const ModelHubModal = lazy(() => import('./components/ModelHubModal').then((m) => ({ default: m.ModelHubModal })));
+const ChangelogModal = lazy(() => import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal })));
+const CommunityModal = lazy(() => import('./components/CommunityModal').then((m) => ({ default: m.CommunityModal })));
+const FeedbackModal = lazy(() => import('./components/FeedbackModal').then((m) => ({ default: m.FeedbackModal })));
+
+function ModuleLoadingFallback() {
+  return (
+    <div className="h-full w-full flex flex-col items-center justify-center gap-2.5 text-zinc-400 text-xs select-none">
+      <span className="inline-block h-5 w-5 rounded-full border-2 border-blue-500/30 border-t-blue-500 animate-spin" />
+      <span>正在按需加载模块…</span>
+    </div>
+  );
+}
 
 const Icon = {
   script: (
@@ -321,7 +333,7 @@ function SystemStatusCapsule() {
                       {update.available.releaseNotes.trim()}
                     </div>
                   ) : (
-                    <span>豆包语音大模型升级 · 智能无缝容灾回退 · 支持 80+ 种行内表现力情绪标签与音色自适应。点击右上角“查看详情”查看完整更新说明。</span>
+                    <span>新增小红书扫码登录与网页版无水印提取 · 密钥全面升级加密存储 · 启动拆包懒加载提速。点击右上角“查看详情”查看完整更新说明。</span>
                   )}
                 </div>
 
@@ -381,9 +393,35 @@ export default function App() {
     setChangelogOpen,
   } = useStore();
   const [visitedTabs, setVisitedTabs] = useState<Set<Tab>>(() => new Set([tab]));
+  const [tabResetKeys, setTabResetKeys] = useState<Partial<Record<Tab, number>>>({});
   const [modelHubOpen, setModelHubOpen] = useState(false);
   const [communityOpen, setCommunityOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+
+  const renderTabPane = (tabKey: Tab, layout: 'scroll' | 'flex', content: ReactNode) => {
+    if (!visitedTabs.has(tabKey)) return null;
+    const isActive = tab === tabKey;
+    const meta = TAB_BREADCRUMBS[tabKey];
+    const cls = layout === 'scroll'
+      ? `h-full overflow-y-auto ${isActive ? 'block' : 'hidden'}`
+      : `h-full ${isActive ? 'flex flex-col' : 'hidden'}`;
+    return (
+      <div className={cls}>
+        <ErrorBoundary
+          key={tabResetKeys[tabKey] || 0}
+          fallbackTitle={`「${meta?.label || tabKey}」模块遇到渲染异常`}
+          onReset={() =>
+            setTabResetKeys((prev) => ({
+              ...prev,
+              [tabKey]: (prev[tabKey] || 0) + 1,
+            }))
+          }
+        >
+          <Suspense fallback={<ModuleLoadingFallback />}>{content}</Suspense>
+        </ErrorBoundary>
+      </div>
+    );
+  };
 
   useEffect(() => {
     setVisitedTabs((prev) => {
@@ -731,104 +769,72 @@ export default function App() {
             <div className="h-full flex items-center justify-center text-zinc-400 text-sm">加载中…</div>
           ) : (
             <div className="h-full relative">
-              {visitedTabs.has('synth') && (
-                <div className={`h-full overflow-y-auto ${tab === 'synth' ? 'block' : 'hidden'}`}>
-                  <Synthesize />
-                </div>
+              {renderTabPane('synth', 'scroll', <Synthesize />)}
+              {renderTabPane('clone', 'scroll', <Clone />)}
+              {renderTabPane('voices', 'scroll', <Voices />)}
+              {renderTabPane('library', 'scroll', <Library />)}
+              {renderTabPane('transcribe', 'scroll', <Transcribe />)}
+              {renderTabPane('extractor', 'scroll', <MediaExtractor />)}
+              {renderTabPane('avatar', 'flex', <AvatarStudio />)}
+              {renderTabPane(
+                'talkEditor',
+                'flex',
+                <TalkEditor
+                  modelSettings={modelHubSettings}
+                  onOpenModelHub={() => setModelHubOpen(true)}
+                  onPushToIllustrator={(data) => {
+                    setPendingIllustrator(data);
+                    setTab('illustrator');
+                  }}
+                />
               )}
-              {visitedTabs.has('clone') && (
-                <div className={`h-full overflow-y-auto ${tab === 'clone' ? 'block' : 'hidden'}`}>
-                  <Clone />
-                </div>
+              {renderTabPane(
+                'illustrator',
+                'flex',
+                <VideoIllustrator
+                  modelSettings={modelHubSettings}
+                  onUpdateModelHubSettings={setModelHubSettings}
+                  onOpenModelHub={() => setModelHubOpen(true)}
+                />
               )}
-              {visitedTabs.has('voices') && (
-                <div className={`h-full overflow-y-auto ${tab === 'voices' ? 'block' : 'hidden'}`}>
-                  <Voices />
-                </div>
+              {renderTabPane(
+                'script',
+                'flex',
+                <ScriptStudio
+                  modelSettings={modelHubSettings}
+                  onUpdateModelHubSettings={setModelHubSettings}
+                  onOpenModelHub={() => setModelHubOpen(true)}
+                  onPushToSynth={(text, voiceId) => {
+                    setPendingSynthText({ text, voiceId });
+                    setTab('synth');
+                  }}
+                  onPushToAvatar={(text) => {
+                    setPendingAvatarText(text);
+                    setTab('avatar');
+                  }}
+                />
               )}
-              {visitedTabs.has('library') && (
-                <div className={`h-full overflow-y-auto ${tab === 'library' ? 'block' : 'hidden'}`}>
-                  <Library />
-                </div>
+              {renderTabPane(
+                'workflow',
+                'flex',
+                <WorkflowStudio
+                  modelSettings={modelHubSettings}
+                  onOpenModelHub={() => setModelHubOpen(true)}
+                  onPushToIllustrator={(data) => {
+                    setPendingIllustrator(data);
+                    setTab('illustrator');
+                  }}
+                  onPushToSynth={(text, voiceId) => {
+                    setPendingSynthText({ text, voiceId });
+                    setTab('synth');
+                  }}
+                  onPushToAvatar={(text) => {
+                    setPendingAvatarText(text);
+                    setTab('avatar');
+                  }}
+                />
               )}
-              {visitedTabs.has('transcribe') && (
-                <div className={`h-full overflow-y-auto ${tab === 'transcribe' ? 'block' : 'hidden'}`}>
-                  <Transcribe />
-                </div>
-              )}
-              {visitedTabs.has('extractor') && (
-                <div className={`h-full overflow-y-auto ${tab === 'extractor' ? 'block' : 'hidden'}`}>
-                  <MediaExtractor />
-                </div>
-              )}
-              {visitedTabs.has('avatar') && (
-                <div className={`h-full ${tab === 'avatar' ? 'flex flex-col' : 'hidden'}`}>
-                  <AvatarStudio />
-                </div>
-              )}
-              {visitedTabs.has('talkEditor') && (
-                <div className={`h-full ${tab === 'talkEditor' ? 'flex flex-col' : 'hidden'}`}>
-                  <TalkEditor
-                    modelSettings={modelHubSettings}
-                    onOpenModelHub={() => setModelHubOpen(true)}
-                    onPushToIllustrator={(data) => {
-                      setPendingIllustrator(data);
-                      setTab('illustrator');
-                    }}
-                  />
-                </div>
-              )}
-              {visitedTabs.has('illustrator') && (
-                <div className={`h-full ${tab === 'illustrator' ? 'flex flex-col' : 'hidden'}`}>
-                  <VideoIllustrator
-                    modelSettings={modelHubSettings}
-                    onUpdateModelHubSettings={setModelHubSettings}
-                    onOpenModelHub={() => setModelHubOpen(true)}
-                  />
-                </div>
-              )}
-              {visitedTabs.has('script') && (
-                <div className={`h-full ${tab === 'script' ? 'flex flex-col' : 'hidden'}`}>
-                  <ScriptStudio
-                    modelSettings={modelHubSettings}
-                    onUpdateModelHubSettings={setModelHubSettings}
-                    onOpenModelHub={() => setModelHubOpen(true)}
-                    onPushToSynth={(text, voiceId) => {
-                      setPendingSynthText({ text, voiceId });
-                      setTab('synth');
-                    }}
-                    onPushToAvatar={(text) => {
-                      setPendingAvatarText(text);
-                      setTab('avatar');
-                    }}
-                  />
-                </div>
-              )}
-              {visitedTabs.has('workflow') && (
-                <div className={`h-full ${tab === 'workflow' ? 'flex flex-col' : 'hidden'}`}>
-                  <WorkflowStudio
-                    modelSettings={modelHubSettings}
-                    onOpenModelHub={() => setModelHubOpen(true)}
-                    onPushToIllustrator={(data) => {
-                      setPendingIllustrator(data);
-                      setTab('illustrator');
-                    }}
-                    onPushToSynth={(text, voiceId) => {
-                      setPendingSynthText({ text, voiceId });
-                      setTab('synth');
-                    }}
-                    onPushToAvatar={(text) => {
-                      setPendingAvatarText(text);
-                      setTab('avatar');
-                    }}
-                  />
-                </div>
-              )}
-              {visitedTabs.has('settings') && (
-                <div className={`h-full overflow-y-auto ${tab === 'settings' ? 'block' : 'hidden'}`}>
-                  <Settings />
-                </div>
-              )}
+              {renderTabPane('settings', 'scroll', <Settings />)}
             </div>
           )}
         </main>
@@ -836,31 +842,45 @@ export default function App() {
 
       {/* 统一模型设置中心 Modal */}
       {modelHubOpen && (
-        <ModelHubModal
-          open={modelHubOpen}
-          onClose={() => setModelHubOpen(false)}
-          settings={modelHubSettings}
-          onSave={(s) => setModelHubSettings(s)}
-        />
+        <Suspense fallback={null}>
+          <ModelHubModal
+            open={modelHubOpen}
+            onClose={() => setModelHubOpen(false)}
+            settings={modelHubSettings}
+            onSave={(s) => setModelHubSettings(s)}
+          />
+        </Suspense>
       )}
 
       {/* 版本更新日志与时间线 Modal */}
-      <ChangelogModal
-        open={changelogOpen}
-        onClose={() => setChangelogOpen(false)}
-      />
+      {changelogOpen && (
+        <Suspense fallback={null}>
+          <ChangelogModal
+            open={changelogOpen}
+            onClose={() => setChangelogOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* 微信 AI 探索交流群 Modal */}
-      <CommunityModal
-        open={communityOpen}
-        onClose={() => setCommunityOpen(false)}
-      />
+      {communityOpen && (
+        <Suspense fallback={null}>
+          <CommunityModal
+            open={communityOpen}
+            onClose={() => setCommunityOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* 用户反馈中心 Modal */}
-      <FeedbackModal
-        open={feedbackOpen}
-        onClose={() => setFeedbackOpen(false)}
-      />
+      {feedbackOpen && (
+        <Suspense fallback={null}>
+          <FeedbackModal
+            open={feedbackOpen}
+            onClose={() => setFeedbackOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* 悬浮 Toast */}
       {toast && (

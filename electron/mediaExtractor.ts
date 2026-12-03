@@ -4,100 +4,36 @@ import { spawn } from 'child_process';
 import https from 'https';
 import http from 'http';
 import { URL } from 'url';
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, session } from 'electron';
+import {
+  MOBILE_UA,
+  CLEAN_MOBILE_UA,
+  PC_UA,
+  XHS_LOGIN_REQUIRED_PREFIX,
+  cleanAndDetectUrl,
+  extractXhsNoteFromState,
+  parseXhsInitialStateFromHtml,
+  normalizeXhsUrls,
+  isXhsAuthWallUrlOrContent,
+  parseXhsCookieInput,
+  type MediaResolutionOption,
+  type ParsedMediaInfo,
+} from './mediaExtractorUtils';
 
-export interface MediaResolutionOption {
-  id: string;             // e.g. '1080p', '720p', '480p', '360p', 'h265', 'h264'
-  label: string;          // e.g. '1080P 超清', '720P 高清', '360P 流畅'
-  videoUrl?: string;      // 该清晰度对应的视频流直链
-  audioUrl?: string;      // 对应的独立音频流（若有）
-  quality?: number;       // 如 B站 qn: 80, 64, 32, 16
-  bitrate?: number;       // 码率 (bps)
-  width?: number;         // 分辨率宽
-  height?: number;        // 分辨率高
-  format?: string;        // mp4, h264, h265
-  sizeEstimated?: number | string; // 预估文件大小 (bytes 或 MB 字符串)
-  isDefault?: boolean;    // 是否为默认推荐项（最高画质）
-  needsAudioMerge?: boolean; // 标识该清晰度流是否为纯视频无声流，需要由 FFmpeg 合并音频
-}
-
-export interface ParsedMediaInfo {
-  platform: 'douyin' | 'bilibili' | 'kuaishou' | 'xiaohongshu' | 'weixin' | 'generic';
-  platformName: string;
-  mediaType?: 'video' | 'images';
-  title: string;
-  desc?: string;
-  author: string;
-  authorAvatar?: string;
-  coverUrl?: string;
-  videoUrl?: string;
-  audioUrl?: string;
-  durationSec?: number;
-  originalUrl: string;
-  headers?: Record<string, string>;
-  images?: string[];
-  rawImages?: string[]; // 100% 超清无损原图列表 (去除 CDN 缩放/WebP压缩后的原图)
-  resolutions?: MediaResolutionOption[]; // 可选清晰度列表（按画质从高到低排序）
-  selectedResolutionId?: string;        // 默认选中的清晰度 ID
-  needsAudioMerge?: boolean;            // 是否需要音视频合并
-}
-
-const MOBILE_UA =
-  'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1';
-export const PC_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-
-// 智能清洗输入文本，提取首个 URL 并判别平台（严格排除中文全角标点粘连）
-export function cleanAndDetectUrl(input: string): { url: string; platform: ParsedMediaInfo['platform'] } | null {
-  const text = input.trim();
-  if (!text) return null;
-
-  const stripTrail = (u: string) => u.replace(/[\.,;!，。！？；：、'"”’）\)】》]+$/, '');
-
-  // 1. 抖音短链或长链
-  const dyMatch =
-    text.match(/https?:\/\/(?:v|www)\.douyin\.com\/[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f<>'\"()（）【】《》，。！？；：、]+/i) ||
-    text.match(/https?:\/\/www\.iesdouyin\.com\/share\/(?:video|note)\/[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f<>'\"()（）【】《》，。！？；：、]+/i);
-  if (dyMatch) return { url: stripTrail(dyMatch[0]), platform: 'douyin' };
-
-  // 2. 哔哩哔哩
-  const biliMatch = text.match(
-    /https?:\/\/(?:b23\.tv|(?:(?:www|m)\.)?bilibili\.com\/(?:video\/[a-zA-Z0-9]+|bangumi\/play\/(?:ep|ss)\d+|opus\/\d+))[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f<>'\"()（）【】《》，。！？；：、]*/i
-  );
-  if (biliMatch) return { url: stripTrail(biliMatch[0]), platform: 'bilibili' };
-
-  // 3. 快手 (支持 v.kuaishou.com, www.kuaishou.com, v.m.chenzhongtech.com, kuaishou.com)
-  const ksMatch =
-    text.match(/https?:\/\/(?:v|www)\.kuaishou\.com\/[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f<>'\"()（）【】《》，。！？；：、]+/i) ||
-    text.match(/https?:\/\/v\.m\.chenzhongtech\.com\/fw\/photo\/[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f<>'\"()（）【】《》，。！？；：、]+/i) ||
-    text.match(/https?:\/\/kuaishou\.com\/[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f<>'\"()（）【】《》，。！？；：、]+/i);
-  if (ksMatch) return { url: stripTrail(ksMatch[0]), platform: 'kuaishou' };
-
-  // 4. 小红书 (全面支持 xhslink.com/.cn, discovery/item, explore, user/profile/uid/noteId)
-  const xhsMatch = text.match(
-    /https?:\/\/(?:xhslink\.(?:com|cn)\/[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f<>'\"()（）【】《》，。！？；：、]+|(?:www\.)?xiaohongshu\.com\/(?:discovery\/item\/|explore\/|user\/profile\/[a-zA-Z0-9]+\/)[a-zA-Z0-9]+[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f<>'\"()（）【】《》，。！？；：、]*)/i
-  );
-  if (xhsMatch) return { url: stripTrail(xhsMatch[0]), platform: 'xiaohongshu' };
-
-  // 5. 微信视频号 (全面支持 weixin.qq.com/sph/xxx 与 channels.weixin.qq.com/...)
-  const weixinMatch = text.match(
-    /https?:\/\/(?:weixin\.qq\.com\/sph\/|channels\.weixin\.qq\.com\/)[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f<>'\"()（）【】《》，。！？；：、]+/i
-  );
-  if (weixinMatch) return { url: stripTrail(weixinMatch[0]), platform: 'weixin' };
-
-  // 6. 通用网络音视频链接
-  const genericMatch = text.match(/https?:\/\/[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f]+\.(?:mp4|mov|mkv|webm|mp3|wav|m4a|aac|flv)(?:\?[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f]*)?/i);
-  if (genericMatch) return { url: stripTrail(genericMatch[0]), platform: 'generic' };
-
-  // 7. 其他任意 http/https 链接
-  const anyUrlMatch = text.match(/https?:\/\/[^\s\u4e00-\u9fa5\uff00-\uffef\u3000-\u303f<>'\"()（）【】《》，。！？；：、]+/i);
-  if (anyUrlMatch) return { url: stripTrail(anyUrlMatch[0]), platform: 'generic' };
-
-  return null;
-}
-
-const CLEAN_MOBILE_UA =
-  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+export {
+  MOBILE_UA,
+  CLEAN_MOBILE_UA,
+  PC_UA,
+  XHS_LOGIN_REQUIRED_PREFIX,
+  cleanAndDetectUrl,
+  extractXhsNoteFromState,
+  parseXhsInitialStateFromHtml,
+  normalizeXhsUrls,
+  isXhsAuthWallUrlOrContent,
+  parseXhsCookieInput,
+  type MediaResolutionOption,
+  type ParsedMediaInfo,
+};
 
 // 递归跟随 HTTP 302 重定向获取抖音 itemId 或最终长链
 async function resolveDouyinRedirect(url: string): Promise<{ targetUrl: string; itemId: string | null; isNote: boolean }> {
@@ -1016,6 +952,31 @@ async function parseBilibili(targetUrl: string, options?: { bilibiliCookie?: str
     return await parseBilibiliPgc(targetUrl, realUrl, options);
   }
 
+  // 支持 B 站动态/图文链接（/opus/{id}）尝试提取其中内嵌的视频 BV 号或给出清晰提示
+  const opusMatch = realUrl.match(/\/opus\/(\d+)/i);
+  if (opusMatch && !/(BV[a-zA-Z0-9]{10}|av\d+)/i.test(realUrl)) {
+    try {
+      const opusResp = await fetch(`https://www.bilibili.com/opus/${opusMatch[1]}`, {
+        headers: {
+          'User-Agent': PC_UA,
+          'Referer': 'https://www.bilibili.com/',
+          ...(options?.bilibiliCookie ? { Cookie: options.bilibiliCookie } : {}),
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (opusResp.ok) {
+        const opusHtml = await opusResp.text();
+        const embeddedBv = opusHtml.match(/(BV[a-zA-Z0-9]{10})/i);
+        if (embeddedBv) {
+          realUrl = `https://www.bilibili.com/video/${embeddedBv[1]}`;
+        }
+      }
+    } catch {}
+    if (!/(BV[a-zA-Z0-9]{10}|av\d+)/i.test(realUrl)) {
+      throw new Error('该链接为 B 站图文/动态页面（/opus/），未检测到关联视频流，请粘贴含 BV/AV 号的视频链接');
+    }
+  }
+
   const bvMatch = realUrl.match(/(BV[a-zA-Z0-9]{10})/i);
   let bvid = bvMatch ? bvMatch[1] : '';
   if (!bvid) {
@@ -1413,66 +1374,390 @@ async function parseKuaishou(targetUrl: string): Promise<ParsedMediaInfo> {
   };
 }
 
-// ---- 4. 小红书解析器（移动端 SSR 免登录穿透、双端状态树兼容、4K 原片母带 originVideoKey 直取与无损原图提取） ----
-function extractXhsNoteFromState(data: any): any | null {
-  if (!data || typeof data !== 'object') return null;
+// ---- 4. 小红书解析器（PC/移动双端协同 + 内置扫码/Cookie 持久化会话 + Vue3 响应式安全解包 + 4K 原片直取） ----
+const XHS_PC_PARTITION = 'persist:xhs_pc_session';
+const XHS_MOBILE_PARTITION = 'persist:xhs_mobile_session';
 
-  // 1. 移动端 H5 状态树 (data.noteData.data.noteData)
-  const mobileNote = data.noteData?.data?.noteData;
-  if (mobileNote && (mobileNote.noteId || mobileNote.title || mobileNote.desc || mobileNote.imageList?.length || mobileNote.video)) {
-    return mobileNote;
+export async function syncXhsCookieToSession(cookieStr: string): Promise<void> {
+  const pairs = parseXhsCookieInput(cookieStr);
+  const ses = session.fromPartition(XHS_PC_PARTITION);
+  if (pairs.length === 0) return;
+
+  for (const item of pairs) {
+    try {
+      await ses.cookies.set({
+        url: 'https://www.xiaohongshu.com',
+        name: item.name,
+        value: item.value,
+        domain: item.domain,
+        path: item.path,
+      });
+    } catch {}
   }
-
-  // 2. PC 端状态树 (data.note.noteDetailMap[id].note)
-  const noteMap = data.note?.noteDetailMap || {};
-  for (const k of Object.keys(noteMap)) {
-    const n = noteMap[k]?.note;
-    if (n && (n.noteId || n.title || n.desc || n.imageList?.length || n.video)) {
-      return n;
-    }
-  }
-
-  return null;
 }
 
-function parseXhsInitialStateFromHtml(html: string): any | null {
-  const stateIdx = html.indexOf('window.__INITIAL_STATE__');
-  if (stateIdx === -1) return null;
-
-  const start = html.indexOf('{', stateIdx);
-  if (start === -1) return null;
-
-  let depth = 0;
-  let end = -1;
-  for (let i = start; i < html.length; i++) {
-    if (html[i] === '{') depth++;
-    else if (html[i] === '}') {
-      depth--;
-      if (depth === 0) {
-        end = i + 1;
-        break;
+export async function getXhsSessionCookieHeader(customCookie?: string): Promise<string> {
+  const map = new Map<string, string>();
+  try {
+    const ses = session.fromPartition(XHS_PC_PARTITION);
+    const cookies = await ses.cookies.get({ domain: 'xiaohongshu.com' });
+    for (const c of cookies) {
+      if (c.name && c.value != null) {
+        map.set(c.name, c.value);
       }
     }
-  }
-  if (end === -1) return null;
+  } catch {}
 
-  try {
-    const rawStr = html.slice(start, end).trim();
-    const data = JSON.parse(rawStr.replace(/:\s*undefined/g, ':null'));
-    return extractXhsNoteFromState(data);
-  } catch {
-    return null;
+  if (customCookie && customCookie.trim()) {
+    for (const p of parseXhsCookieInput(customCookie)) {
+      map.set(p.name, p.value);
+    }
+  }
+
+  return Array.from(map.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
+export async function clearXhsSession(): Promise<void> {
+  for (const part of [XHS_PC_PARTITION, XHS_MOBILE_PARTITION]) {
+    try {
+      const ses = session.fromPartition(part);
+      await ses.clearStorageData({ storages: ['cookies', 'localstorage'] });
+    } catch {}
   }
 }
 
-async function parseXiaohongshu(targetUrl: string): Promise<ParsedMediaInfo> {
+/**
+ * 打开内置小红书扫码登录窗口：
+ * 用户扫码后自动捕获已登录账号信息（非 guest）及完整 Cookie，持久化到 persist:xhs_pc_session 后自动关闭窗口。
+ */
+export async function openXhsLoginWindow(parentWindow?: BrowserWindow | null): Promise<{
+  ok: boolean;
+  loggedIn: boolean;
+  canceled?: boolean;
+  nickname?: string;
+  userId?: string;
+  cookie?: string;
+}> {
+  const ses = session.fromPartition(XHS_PC_PARTITION);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const win = new BrowserWindow({
+      width: 980,
+      height: 740,
+      minWidth: 720,
+      minHeight: 560,
+      title: '小红书扫码登录 — Jaygo AU (登录后将自动关闭)',
+      parent: parentWindow && !parentWindow.isDestroyed() ? parentWindow : undefined,
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: XHS_PC_PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+
+    const cleanup = () => {
+      clearInterval(pollTimer);
+      clearTimeout(timeoutTimer);
+      try {
+        if (!win.isDestroyed()) win.destroy();
+      } catch {}
+    };
+
+    const finish = (res: {
+      ok: boolean;
+      loggedIn: boolean;
+      canceled?: boolean;
+      nickname?: string;
+      userId?: string;
+      cookie?: string;
+    }) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(res);
+    };
+
+    win.on('closed', () => {
+      if (!settled) {
+        finish({ ok: false, loggedIn: false, canceled: true });
+      }
+    });
+
+    // 超过 5 分钟自动关闭防止长时间挂起
+    const timeoutTimer = setTimeout(() => {
+      finish({ ok: false, loggedIn: false, canceled: true });
+    }, 300000);
+
+    win.loadURL('https://www.xiaohongshu.com/login', { userAgent: PC_UA }).catch(() => {});
+
+    const pollTimer = setInterval(async () => {
+      if (settled || win.isDestroyed()) {
+        clearInterval(pollTimer);
+        return;
+      }
+      try {
+        const userJson = await win.webContents.executeJavaScript(`(() => {
+          const toPlain = (obj, depth = 0, seen = new WeakSet()) => {
+            if (obj === null || typeof obj !== 'object') return obj;
+            if (depth > 6 || seen.has(obj)) return undefined;
+            seen.add(obj);
+            if (obj.__v_isRef || ('_value' in obj && ('dep' in obj || 'deps' in obj))) {
+              return toPlain(obj._rawValue !== undefined ? obj._rawValue : obj.value, depth + 1, seen);
+            }
+            if (obj.__v_raw) return toPlain(obj.__v_raw, depth + 1, seen);
+            if (Array.isArray(obj)) return obj.map(x => toPlain(x, depth + 1, seen));
+            const out = {};
+            for (const k of Object.keys(obj)) {
+              if (k === 'dep' || k === 'deps' || k === 'sub' || k.startsWith('__v_')) continue;
+              const v = toPlain(obj[k], depth + 1, seen);
+              if (v !== undefined) out[k] = v;
+            }
+            return out;
+          };
+          const u = toPlain(window.__INITIAL_STATE__?.user);
+          if (!u) return '';
+          return JSON.stringify({
+            loggedIn: Boolean(u.loggedIn),
+            guest: u.userInfo?.guest,
+            userId: u.userInfo?.userId || u.userInfo?.user_id || '',
+            nickname: u.userInfo?.nickname || u.userInfo?.nickName || '',
+          });
+        })()`);
+
+        if (userJson) {
+          const info = JSON.parse(userJson);
+          if (info.loggedIn && info.guest === false) {
+            const cookies = await ses.cookies.get({ domain: 'xiaohongshu.com' });
+            const cookieStr = cookies.map((c) => `${c.name}=${c.value}`).join('; ');
+            finish({
+              ok: true,
+              loggedIn: true,
+              nickname: info.nickname || '小红书用户',
+              userId: info.userId || '',
+              cookie: cookieStr,
+            });
+          }
+        }
+      } catch {}
+    }, 700);
+  });
+}
+
+function normalizeXhsNoteObj(raw: any): any | null {
+  if (!raw || typeof raw !== 'object') return null;
+  // 兼容 /api/sns/web/v1/feed 返回的 note_card snake_case 结构
+  if (raw.note_card) raw = raw.note_card;
+  const imageList = raw.imageList || raw.image_list;
+  const title = raw.title || raw.display_title;
+  const user = raw.user;
+  const video = raw.video;
+  const noteId = raw.noteId || raw.note_id || raw.id;
+  if (!noteId && !title && !raw.desc && !(Array.isArray(imageList) && imageList.length > 0) && !video) {
+    return null;
+  }
+  return {
+    ...raw,
+    noteId,
+    title,
+    user,
+    video,
+    imageList,
+  };
+}
+
+async function fetchXhsNoteWithBrowser(
+  targetLoadUrl: string,
+  preferredNoteId: string,
+  usePcSession: boolean
+): Promise<{ note: any | null; hitAuthWall: boolean }> {
+  return await new Promise((resolve) => {
+    let settled = false;
+    let hitAuthWall = false;
+    let cdpNote: any = null;
+
+    const ua = usePcSession ? PC_UA : MOBILE_UA;
+    const partition = usePcSession ? XHS_PC_PARTITION : XHS_MOBILE_PARTITION;
+
+    const win = new BrowserWindow({
+      show: false,
+      width: usePcSession ? 1280 : 390,
+      height: usePcSession ? 800 : 844,
+      webPreferences: {
+        offscreen: true,
+        partition,
+      },
+    });
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      try {
+        if (win.webContents.debugger.isAttached()) {
+          win.webContents.debugger.detach();
+        }
+      } catch {}
+      try {
+        if (!win.isDestroyed()) win.destroy();
+      } catch {}
+    };
+
+    const finish = (note: any | null, authBlocked: boolean) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ note, hitAuthWall: authBlocked });
+    };
+
+    const timer = setTimeout(() => {
+      finish(cdpNote, hitAuthWall);
+    }, 10000);
+
+    win.webContents.on('will-navigate', (e, navUrl) => {
+      if (!navUrl.startsWith('http')) {
+        e.preventDefault();
+        return;
+      }
+      if (isXhsAuthWallUrlOrContent(navUrl)) {
+        hitAuthWall = true;
+      }
+    });
+
+    win.webContents.on('did-redirect-navigation', (_e, navUrl) => {
+      if (isXhsAuthWallUrlOrContent(navUrl)) {
+        hitAuthWall = true;
+      }
+    });
+
+    // 通过 CDP 捕获 XHS Web 详情/Feed 接口返回，绕开仅靠 DOM Hydration 时序不稳定的问题
+    const pendingReqs = new Map<string, string>();
+    try {
+      const cdp = win.webContents.debugger;
+      cdp.attach('1.3');
+      cdp.sendCommand('Network.enable');
+      cdp.on('message', async (_event, method, params) => {
+        if (method === 'Network.responseReceived') {
+          const u = params.response?.url || '';
+          if (u.includes('/api/sns/web/v1/feed') || u.includes('/api/sns/web/v1/note/detail')) {
+            pendingReqs.set(params.requestId, u);
+          }
+        } else if (method === 'Network.loadingFinished' && pendingReqs.has(params.requestId)) {
+          try {
+            const bodyObj = await cdp.sendCommand('Network.getResponseBody', { requestId: params.requestId });
+            if (bodyObj?.body) {
+              const rawText = bodyObj.base64Encoded
+                ? Buffer.from(bodyObj.body, 'base64').toString('utf-8')
+                : bodyObj.body;
+              const json = JSON.parse(rawText);
+              const candidate = json?.data?.items?.[0] || json?.data;
+              const normalized = normalizeXhsNoteObj(candidate);
+              if (normalized) {
+                cdpNote = normalized;
+              }
+            }
+          } catch {}
+        }
+      });
+    } catch {}
+
+    win.loadURL(targetLoadUrl, { userAgent: ua }).catch(() => {});
+
+    let pollCount = 0;
+    const interval = setInterval(async () => {
+      if (settled || win.isDestroyed()) {
+        clearInterval(interval);
+        return;
+      }
+      pollCount++;
+      if (cdpNote) {
+        clearInterval(interval);
+        finish(cdpNote, false);
+        return;
+      }
+      try {
+        const resJson = await win.webContents.executeJavaScript(`(() => {
+          const toPlain = (obj, depth = 0, seen = new WeakSet()) => {
+            if (obj === null || typeof obj !== 'object') return obj;
+            if (depth > 8 || seen.has(obj)) return undefined;
+            seen.add(obj);
+            if (obj.__v_isRef || ('_value' in obj && ('dep' in obj || 'deps' in obj))) {
+              return toPlain(obj._rawValue !== undefined ? obj._rawValue : obj.value, depth + 1, seen);
+            }
+            if (obj.__v_raw) return toPlain(obj.__v_raw, depth + 1, seen);
+            if (Array.isArray(obj)) return obj.map(x => toPlain(x, depth + 1, seen));
+            const out = {};
+            for (const k of Object.keys(obj)) {
+              if (k === 'dep' || k === 'deps' || k === 'sub' || k.startsWith('__v_')) continue;
+              const v = toPlain(obj[k], depth + 1, seen);
+              if (v !== undefined) out[k] = v;
+            }
+            return out;
+          };
+
+          const st = window.__INITIAL_STATE__;
+          const prefId = ${JSON.stringify(preferredNoteId || '')};
+          let found = toPlain(st?.noteData?.data?.noteData) || null;
+          if (!found && st?.note?.noteDetailMap) {
+            const nm = toPlain(st.note.noteDetailMap);
+            if (prefId && nm?.[prefId]?.note) {
+              const cand = nm[prefId].note;
+              if (cand.noteId || cand.title || cand.desc || cand.imageList?.length || cand.video) found = cand;
+            }
+            if (!found && nm) {
+              for (const k of Object.keys(nm)) {
+                if (!k || k === 'undefined' || k === 'null') continue;
+                const cand = nm[k]?.note || nm[k];
+                if (cand && (cand.noteId || cand.title || cand.desc || cand.imageList?.length || cand.video)) {
+                  found = cand;
+                  break;
+                }
+              }
+            }
+          }
+          const userInfo = toPlain(st?.user?.userInfo);
+          const loggedIn = Boolean(toPlain(st?.user?.loggedIn)) && userInfo?.guest === false;
+          const bodyText = (document.body?.innerText || '').slice(0, 300);
+          return JSON.stringify({
+            url: location.href,
+            loggedIn,
+            bodyText,
+            note: found,
+          });
+        })()`);
+
+        if (resJson) {
+          const data = JSON.parse(resJson);
+          const normalized = normalizeXhsNoteObj(data.note);
+          if (normalized) {
+            clearInterval(interval);
+            finish(normalized, false);
+            return;
+          }
+          if (isXhsAuthWallUrlOrContent(data.url, data.bodyText) && (!data.loggedIn || pollCount >= 4)) {
+            hitAuthWall = true;
+            clearInterval(interval);
+            finish(null, true);
+            return;
+          }
+        }
+      } catch {}
+    }, 300);
+  });
+}
+
+async function parseXiaohongshu(
+  targetUrl: string,
+  options?: { xhsCookie?: string; xhsLoggedIn?: boolean }
+): Promise<ParsedMediaInfo> {
   let fullUrl = targetUrl;
 
   // 1. 若输入为 xhslink 短链，使用 MOBILE_UA 追踪重定向直至拿到包含笔记 ID 的长链（保留 xsec_token 等参数）
   const xhsNotePathRe = /(?:discovery\/item|explore|user\/profile\/[a-zA-Z0-9]+)\/([a-zA-Z0-9]{24})/i;
   for (let i = 0; i < 6; i++) {
     if (xhsNotePathRe.test(fullUrl)) {
-      break; // 已拿到笔记长链，立即停止重定向，避免二次请求消耗 token 或触发 404
+      break;
     }
     try {
       const res = await fetch(fullUrl, {
@@ -1483,6 +1768,7 @@ async function parseXiaohongshu(targetUrl: string): Promise<ParsedMediaInfo> {
           'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'zh-CN,zh-Hans;q=0.9',
         },
+        signal: AbortSignal.timeout(4000),
       });
       const loc = res.headers.get('location');
       if (loc) {
@@ -1490,7 +1776,7 @@ async function parseXiaohongshu(targetUrl: string): Promise<ParsedMediaInfo> {
           if (loc.startsWith('/')) {
             fullUrl = new URL(loc, fullUrl).href;
           } else {
-            break; // 遇到 xhsdiscover:// 等 App 协议停止
+            break;
           }
         } else {
           fullUrl = loc;
@@ -1503,96 +1789,91 @@ async function parseXiaohongshu(targetUrl: string): Promise<ParsedMediaInfo> {
     }
   }
 
-  // 2. 统一规范化路径 (/user/profile/{uid}/{noteId} 或 /explore/{noteId} -> /discovery/item/{noteId}，完整保留全部 query 参数)
-  try {
-    const uObj = new URL(fullUrl);
-    const noteMatch = uObj.pathname.match(/(?:discovery\/item|explore|user\/profile\/[a-zA-Z0-9]+)\/([a-zA-Z0-9]+)/i);
-    if (noteMatch) {
-      uObj.pathname = `/discovery/item/${noteMatch[1]}`;
-      fullUrl = uObj.href;
-    }
-  } catch {}
+  // 2. 同步用户手动粘贴的小红书 Cookie 并整理双端 URL
+  if (options?.xhsCookie?.trim()) {
+    await syncXhsCookieToSession(options.xhsCookie);
+  }
+  const cookieHeader = await getXhsSessionCookieHeader(options?.xhsCookie);
+  const hasAuthCredentials = Boolean(
+    options?.xhsCookie?.trim() ||
+    options?.xhsLoggedIn ||
+    cookieHeader.includes('customerClientId=') ||
+    cookieHeader.includes('id_token=')
+  );
 
-  // 3. 优先通过移动端 MOBILE_UA 请求 SSR 页面（避开 PC 端 felogin 强制登录墙）
+  const { noteId, pcUrl, mobileUrl } = normalizeXhsUrls(fullUrl);
   let note: any = null;
-  try {
-    const pageRes = await fetch(fullUrl, {
-      headers: {
-        'User-Agent': MOBILE_UA,
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'zh-CN,zh-Hans;q=0.9',
-        'Referer': 'https://www.xiaohongshu.com/',
-      },
-    });
-    const html = await pageRes.text();
-    note = parseXhsInitialStateFromHtml(html);
-  } catch {}
+  let detectedAuthWall = false;
 
-  // 4. 若纯 HTTP 请求未拿到笔记数据，启动隐藏 BrowserWindow 渲染穿透兜底
-  if (!note) {
-    note = await new Promise<any>((resolve) => {
-      let settled = false;
-      const win = new BrowserWindow({
-        show: false,
-        width: 390,
-        height: 844,
-        webPreferences: {
-          offscreen: true,
-          partition: 'persist:xhs_mobile_session',
+  // 3A. 若已持有登录态 Cookie，优先使用 PC 端 /explore/ 路由 SSR 提取
+  if (hasAuthCredentials) {
+    for (const candidateUrl of [pcUrl, mobileUrl]) {
+      try {
+        const pageRes = await fetch(candidateUrl, {
+          headers: {
+            'User-Agent': PC_UA,
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'zh-CN,zh-Hans;q=0.9',
+            'Referer': 'https://www.xiaohongshu.com/',
+            ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+          },
+          signal: AbortSignal.timeout(5000),
+        });
+        const html = await pageRes.text();
+        note = normalizeXhsNoteObj(parseXhsInitialStateFromHtml(html, noteId));
+        if (note) break;
+        if (isXhsAuthWallUrlOrContent(pageRes.url, html)) {
+          detectedAuthWall = true;
+        }
+      } catch {}
+    }
+
+    // 若 SSR HTML 未直接内嵌笔记数据，启用带持久化登录分区的 PC BrowserWindow（含 CDP /feed 接口拦截）
+    if (!note) {
+      const browserRes = await fetchXhsNoteWithBrowser(pcUrl, noteId, true);
+      note = browserRes.note;
+      if (browserRes.hitAuthWall) detectedAuthWall = true;
+    }
+  }
+
+  // 3B. 未登录或 PC 登录态失效时，快速试探移动端免登录 SSR（若触发登录墙则立即中断，绝不傻等超时）
+  if (!note && !detectedAuthWall) {
+    try {
+      const pageRes = await fetch(mobileUrl, {
+        headers: {
+          'User-Agent': MOBILE_UA,
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'zh-CN,zh-Hans;q=0.9',
+          'Referer': 'https://www.xiaohongshu.com/',
         },
+        signal: AbortSignal.timeout(4500),
       });
+      const html = await pageRes.text();
+      note = normalizeXhsNoteObj(parseXhsInitialStateFromHtml(html, noteId));
+      if (!note && isXhsAuthWallUrlOrContent(pageRes.url, html)) {
+        detectedAuthWall = true;
+      }
+    } catch {}
 
-      const cleanup = () => {
-        clearTimeout(timer);
-        try {
-          win.destroy();
-        } catch {}
-      };
-
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          resolve(null);
-        }
-      }, 10000);
-
-      win.webContents.on('will-navigate', (e, navUrl) => {
-        if (!navUrl.startsWith('http')) e.preventDefault();
-      });
-
-      win.loadURL(fullUrl, { userAgent: MOBILE_UA }).catch(() => {});
-
-      const interval = setInterval(async () => {
-        if (settled || win.isDestroyed()) {
-          clearInterval(interval);
-          return;
-        }
-        try {
-          const stateStr = await win.webContents.executeJavaScript(`
-            (() => {
-              const st = window.__INITIAL_STATE__;
-              if (!st) return '';
-              const n = st.noteData?.data?.noteData || (st.note?.noteDetailMap && Object.values(st.note.noteDetailMap)[0]?.note);
-              return n ? JSON.stringify(n) : '';
-            })()
-          `);
-          if (stateStr) {
-            const parsed = JSON.parse(stateStr);
-            if (parsed && (parsed.title || parsed.desc || parsed.imageList?.length || parsed.video)) {
-              settled = true;
-              clearInterval(interval);
-              cleanup();
-              resolve(parsed);
-            }
-          }
-        } catch {}
-      }, 300);
-    });
+    // 仅当 HTTP 阶段尚未确认拦截且未被登录墙阻断时，启动隐藏窗口渲染兜底
+    if (!note && !detectedAuthWall) {
+      const mobBrowserRes = await fetchXhsNoteWithBrowser(mobileUrl, noteId, false);
+      note = mobBrowserRes.note;
+      if (mobBrowserRes.hitAuthWall) detectedAuthWall = true;
+    }
   }
 
   if (!note) {
-    throw new Error('未能在小红书页面获取到有效笔记数据，请确认分享链接包含有效访问凭证或作品未删除');
+    if (detectedAuthWall || !hasAuthCredentials) {
+      throw new Error(
+        `${XHS_LOGIN_REQUIRED_PREFIX} ${
+          hasAuthCredentials
+            ? '小红书登录凭证已过期或当前链接需要重新验证，请点击「📕 小红书登录设置」重新扫码登录后再提取'
+            : '小红书网页版链接目前强制要求登录验证（未登录会被拦截到登录页），请点击「📕 一键扫码登录小红书」后即可直接提取下载'
+        }`
+      );
+    }
+    throw new Error('未能在小红书页面获取到有效笔记数据，请确认分享链接有效或作品未被删除');
   }
 
   const isVideo = note.type === 'video' || Boolean(note.video);
@@ -1680,7 +1961,7 @@ async function parseXiaohongshu(targetUrl: string): Promise<ParsedMediaInfo> {
 
     const transcodeOptions: MediaResolutionOption[] = [];
     allStreams.forEach((st, idx) => {
-      const rawU = st.masterUrl || st.mainUrl || st.url || st.backupUrls?.[0];
+      const rawU = st.masterUrl || st.master_url || st.mainUrl || st.url || st.backupUrls?.[0] || st.backup_urls?.[0];
       if (!rawU) return;
       const u = rawU.replace(/^http:\/\//i, 'https://');
       const w = st.width || 0;
@@ -1691,7 +1972,7 @@ async function parseXiaohongshu(targetUrl: string): Promise<ParsedMediaInfo> {
       if (maxDim) {
         label = (minDim >= 1080 || maxDim >= 1920 ? '1080P 超清' : minDim >= 720 || maxDim >= 1280 ? '720P 高清' : `${minDim || h}P 标清`) + (w && h ? ` (${w}×${h})` : '');
       } else {
-        label = st.qualityType || `清晰度规格 ${idx + 1}`;
+        label = st.qualityType || st.quality_type || `清晰度规格 ${idx + 1}`;
       }
       if (st.codec === 'h265') label += ' (H.265)';
 
@@ -1722,21 +2003,24 @@ async function parseXiaohongshu(targetUrl: string): Promise<ParsedMediaInfo> {
     }
   }
 
-  // 1. 网页端/移动端自适应预览图片列表（统一升级为 https）
-  const images: string[] = (note.imageList || [])
+  // 1. 网页端/移动端自适应预览图片列表（兼容 camelCase 与 snake_case）
+  const imgList: any[] = note.imageList || note.image_list || [];
+  const images: string[] = imgList
     .map((img: any) => {
-      const dft = img.infoList?.find((it: any) => it.imageScene === 'WB_DFT' || it.imageScene === 'H5_DTL')?.url;
-      const prv = img.infoList?.find((it: any) => it.imageScene === 'WB_PRV')?.url;
-      const raw = dft || img.urlDefault || prv || img.url || '';
+      const infoList = img.infoList || img.info_list || [];
+      const dft = infoList.find((it: any) => it.imageScene === 'WB_DFT' || it.image_scene === 'WB_DFT' || it.imageScene === 'H5_DTL')?.url;
+      const prv = infoList.find((it: any) => it.imageScene === 'WB_PRV' || it.image_scene === 'WB_PRV')?.url;
+      const raw = dft || img.urlDefault || img.url_default || prv || img.url || '';
       return raw.replace(/^http:\/\//i, 'https://');
     })
     .filter(Boolean);
 
   // 2. 超清无损母带原图直连（通过 ci.xiaohongshu.com/${fileId} 获取未经有损压缩的 3000px+ 相机母带原画）
-  const rawImages: string[] = (note.imageList || [])
+  const rawImages: string[] = imgList
     .map((img: any) => {
-      let fileId = img.fileId;
-      const anyUrl = img.infoList?.[0]?.url || img.urlDefault || img.url || '';
+      const infoList = img.infoList || img.info_list || [];
+      let fileId = img.fileId || img.file_id || '';
+      const anyUrl = infoList[0]?.url || img.urlDefault || img.url_default || img.url || '';
       if (!fileId && anyUrl) {
         const m = anyUrl.match(/\/(notes_pre_post\/[^!/?]+|spectrum\/[^!/?]+|[a-zA-Z0-9_-]{20,})(!|\?|$)/);
         if (m) fileId = m[1];
@@ -1744,7 +2028,15 @@ async function parseXiaohongshu(targetUrl: string): Promise<ParsedMediaInfo> {
       if (fileId) {
         return `https://ci.xiaohongshu.com/${fileId}`;
       }
-      return (img.urlDefault || anyUrl).replace(/^http:\/\//i, 'https://');
+      return (img.urlDefault || img.url_default || anyUrl).replace(/^http:\/\//i, 'https://');
+    })
+    .filter(Boolean);
+
+  // 3. 捕获小红书实况图（LivePhoto）内附带的动态短视频流
+  const liveVideos: string[] = imgList
+    .map((img: any) => {
+      const lv = img.stream?.h264?.[0]?.masterUrl || img.stream?.h264?.[0]?.master_url || '';
+      return lv ? lv.replace(/^http:\/\//i, 'https://') : '';
     })
     .filter(Boolean);
 
@@ -1763,12 +2055,14 @@ async function parseXiaohongshu(targetUrl: string): Promise<ParsedMediaInfo> {
     videoUrl,
     images: images.length > 0 ? images : undefined,
     rawImages: rawImages.length > 0 ? rawImages : undefined,
+    liveVideos: liveVideos.length > 0 ? liveVideos : undefined,
     resolutions: resolutions.length > 0 ? resolutions : undefined,
     selectedResolutionId: resolutions[0]?.id,
     originalUrl: targetUrl,
     headers: {
-      'User-Agent': MOBILE_UA,
+      'User-Agent': hasAuthCredentials ? PC_UA : MOBILE_UA,
       'Referer': 'https://www.xiaohongshu.com/',
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
     },
   };
 }
@@ -2063,7 +2357,10 @@ async function parseGeneric(targetUrl: string): Promise<ParsedMediaInfo> {
 }
 
 // ---- 统一入口：解析媒体链接 ----
-export async function extractMedia(input: string, options?: { bilibiliCookie?: string }): Promise<ParsedMediaInfo> {
+export async function extractMedia(
+  input: string,
+  options?: { bilibiliCookie?: string; xhsCookie?: string; xhsLoggedIn?: boolean }
+): Promise<ParsedMediaInfo> {
   const match = cleanAndDetectUrl(input);
   if (!match) {
     throw new Error('未检测到有效的短视频或媒体链接，请粘贴包含链接的分享文本');
@@ -2079,7 +2376,7 @@ export async function extractMedia(input: string, options?: { bilibiliCookie?: s
     case 'kuaishou':
       return await parseKuaishou(url);
     case 'xiaohongshu':
-      return await parseXiaohongshu(url);
+      return await parseXiaohongshu(url, options);
     case 'weixin':
       return await parseWeixin(url);
     case 'generic':
@@ -2088,14 +2385,18 @@ export async function extractMedia(input: string, options?: { bilibiliCookie?: s
   }
 }
 
-// ---- 流式下载远程媒体文件到本地 ----
+// ---- 流式下载远程媒体文件到本地（含超时熔断、重定向深度保护与损坏清理） ----
 export function downloadMediaFile(
   fileUrl: string,
   outputPath: string,
   headers?: Record<string, string>,
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  redirectDepth = 0
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (redirectDepth > 6) {
+      return reject(new Error('下载重定向次数过多，已中止请求'));
+    }
     try {
       const u = new URL(fileUrl);
       const isHttps = u.protocol === 'https:';
@@ -2106,17 +2407,30 @@ export function downloadMediaFile(
         ...(headers || {}),
       };
 
+      let settled = false;
+      const fail = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        fs.unlink(outputPath, () => {});
+        reject(err);
+      };
+
       const req = client.get(fileUrl, { headers: reqHeaders }, (res) => {
-        // 遇到 301/302 重定向跟随 (正确处理相对/绝对路径重定向)
+        // 遇到 301/302 重定向跟随 (正确处理相对/绝对路径重定向，同时排空当前响应释放连接)
         if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
           const nextUrl = res.headers.location.startsWith('http')
             ? res.headers.location
             : new URL(res.headers.location, fileUrl).href;
-          return downloadMediaFile(nextUrl, outputPath, headers, onProgress).then(resolve).catch(reject);
+          settled = true;
+          return downloadMediaFile(nextUrl, outputPath, headers, onProgress, redirectDepth + 1)
+            .then(resolve)
+            .catch(reject);
         }
 
         if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-          return reject(new Error(`下载失败，服务器返回 HTTP 状态码: ${res.statusCode}`));
+          res.resume();
+          return fail(new Error(`下载失败，服务器返回 HTTP 状态码: ${res.statusCode}`));
         }
 
         const totalBytes = parseInt(res.headers['content-length'] || '0', 10);
@@ -2131,23 +2445,25 @@ export function downloadMediaFile(
           }
         });
 
+        res.on('error', (err) => fail(err));
         res.pipe(fileStream);
 
         fileStream.on('finish', () => {
           fileStream.close();
-          resolve(outputPath);
+          if (!settled) {
+            settled = true;
+            resolve(outputPath);
+          }
         });
 
-        fileStream.on('error', (err) => {
-          fs.unlink(outputPath, () => {});
-          reject(err);
-        });
+        fileStream.on('error', (err) => fail(err));
       });
 
-      req.on('error', (err) => {
-        fs.unlink(outputPath, () => {});
-        reject(err);
+      req.setTimeout(30000, () => {
+        req.destroy(new Error('媒体下载请求超时（30秒无响应），请检查网络后重试'));
       });
+
+      req.on('error', (err) => fail(err));
     } catch (err) {
       reject(err);
     }

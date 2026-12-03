@@ -7,7 +7,22 @@ import * as os from 'node:os';
 import * as child_process from 'node:child_process';
 import ffmpegStatic from 'ffmpeg-static';
 import { spawn } from 'node:child_process';
-import { extractMedia, downloadMediaFile, extractAudioWithFfmpeg, mergeVideoAndAudioWithFfmpeg, PC_UA, type ParsedMediaInfo } from './mediaExtractor';
+import {
+  extractMedia,
+  downloadMediaFile,
+  extractAudioWithFfmpeg,
+  mergeVideoAndAudioWithFfmpeg,
+  openXhsLoginWindow,
+  syncXhsCookieToSession,
+  clearXhsSession,
+  PC_UA,
+  type ParsedMediaInfo,
+} from './mediaExtractor';
+import {
+  writeJsonAtomicSync,
+  serializeSettingsWithSecrets,
+  restoreSettingsSecrets,
+} from './settingsStore';
 
 // 单实例互斥锁：防止用户重复多次点击快捷方式启动多个进程导致内存泄漏或配置冲突
 const gotTheLock = app.requestSingleInstanceLock();
@@ -120,6 +135,10 @@ type Settings = {
   workflowProjects?: any[];
   // ---- 哔哩哔哩画质增强配置 (SESSDATA Cookie) ----
   bilibiliCookie?: string;
+  // ---- 小红书账号授权配置 (内置扫码登录 / Cookie) ----
+  xhsCookie?: string;
+  xhsLoggedIn?: boolean;
+  xhsNickname?: string;
 };
 
 const DEFAULT_SETTINGS: Settings = {
@@ -145,6 +164,9 @@ const DEFAULT_SETTINGS: Settings = {
   closeToTray: true,
   notifyOnTaskComplete: true,
   bilibiliCookie: '',
+  xhsCookie: '',
+  xhsLoggedIn: false,
+  xhsNickname: '',
 };
 
 const settingsPath = () => path.join(app.getPath('userData'), 'jaygo-settings.json');
@@ -228,14 +250,13 @@ let settings: Settings = loadSettings();
 
 function loadSettings(): Settings {
   try {
-    const raw = fs.readFileSync(settingsPath(), 'utf-8');
-    const parsed = JSON.parse(raw);
-    const merged = { ...DEFAULT_SETTINGS, ...parsed, voices: parsed.voices ?? [], library: parsed.library ?? [] };
-    // 旧版本可能把 outputDir 存为空字符串，这里兜底到默认目录并持久化
+    const raw = JSON.parse(fs.readFileSync(settingsPath(), 'utf-8'));
+    const restored = app.isReady() ? restoreSettingsSecrets(raw, safeStorage) : raw;
+    const merged = { ...DEFAULT_SETTINGS, ...restored, voices: restored.voices ?? [], library: restored.library ?? [] };
+    // 旧版本可能把 outputDir 存为空字符串，这里兜底到默认目录
     if (!merged.outputDir) {
       merged.outputDir = path.join(app.getPath('userData'), 'audio');
       fs.mkdirSync(merged.outputDir, { recursive: true });
-      fs.writeFileSync(settingsPath(), JSON.stringify({ ...parsed, outputDir: merged.outputDir }, null, 2));
     }
     return merged;
   } catch {
@@ -246,15 +267,14 @@ function loadSettings(): Settings {
 }
 
 function persistSettings() {
-  fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
   // 关键：apiKeyEnc 不属于 Settings 结构但存在同一文件里，
-  // 这里必须原样带回，否则任何一次持久化（改设置 / 复刻 / 增删音色）都会把 API Key 抹掉。
-  const prevApiKeyEnc = loadSettingsRaw().apiKeyEnc;
-  // 直接序列化完整 settings（含 volcAccessKeyId / volcSecretKey / asrResourceId / enableSpeakerInfo
-  // 等所有字段），避免硬编码白名单遗漏新增字段导致「输入即失效」。
-  const data: Record<string, unknown> = { ...settings };
-  if (prevApiKeyEnc != null) data.apiKeyEnc = prevApiKeyEnc;
-  fs.writeFileSync(settingsPath(), JSON.stringify(data, null, 2));
+  // 这里必须原样带回，否则任何一次持久化都会把 API Key 抹掉。
+  const prevRaw = loadSettingsRaw();
+  const prevApiKeyEnc = prevRaw.apiKeyEnc;
+  const protectedDisk = serializeSettingsWithSecrets(settings, safeStorage, {
+    apiKeyEnc: prevApiKeyEnc,
+  });
+  writeJsonAtomicSync(settingsPath(), protectedDisk);
 }
 
 // ---- API Key 安全存储（safeStorage 加密落盘） ----
@@ -279,29 +299,22 @@ function loadSettingsRaw(): any {
 
 function setApiKey(key: string) {
   const raw = loadSettingsRaw();
-  if (!safeStorage.isEncryptionAvailable()) {
-    raw.apiKeyEnc = Buffer.from(key).toString('base64'); // 退路：无 DPAPI 时明文 base64
-  } else {
-    raw.apiKeyEnc = safeStorage.encryptString(key).toString('base64');
+  const apiKeyEnc = !safeStorage.isEncryptionAvailable()
+    ? Buffer.from(key).toString('base64')
+    : safeStorage.encryptString(key).toString('base64');
+  const protectedDisk = serializeSettingsWithSecrets(settings, safeStorage, {
+    apiKeyEnc,
+  });
+  if (raw.secretsEnc && !protectedDisk.secretsEnc) {
+    protectedDisk.secretsEnc = raw.secretsEnc;
   }
-  fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
-  fs.writeFileSync(settingsPath(), JSON.stringify({ ...raw, ...stripVoices(raw) }, null, 2));
-}
-
-function stripVoices(raw: any) {
-  const cloned = { ...raw };
-  return {
-    ...DEFAULT_SETTINGS,
-    ...cloned,
-    voices: cloned.voices ?? [],
-    library: cloned.library ?? [],
-  };
+  writeJsonAtomicSync(settingsPath(), protectedDisk);
 }
 
 function clearApiKey() {
   const raw = loadSettingsRaw();
   delete raw.apiKeyEnc;
-  fs.writeFileSync(settingsPath(), JSON.stringify(stripVoices(raw), null, 2));
+  writeJsonAtomicSync(settingsPath(), raw);
 }
 
 function uuid() {
@@ -666,6 +679,11 @@ function createWindow() {
 
 app.whenReady().then(() => {
   dbg('app ready');
+  // Electron ready 后 Windows DPAPI safeStorage 才可用，重新加载一次以完整解密所有受保护密钥
+  settings = loadSettings();
+  if (settings.xhsCookie) {
+    syncXhsCookieToSession(settings.xhsCookie).catch(() => {});
+  }
 
   // 配置全局网络请求头，允许渲染进程直接播放抖音、B站等防盗链媒体与封面
   try {
@@ -782,6 +800,11 @@ ipcMain.handle('clearApiKey', () => {
 ipcMain.handle('saveSettings', (_e, partial: Partial<Settings>) => {
   settings = { ...settings, ...partial, voices: settings.voices };
   if (partial.outputDir) fs.mkdirSync(partial.outputDir, { recursive: true });
+  if (typeof partial.xhsCookie === 'string') {
+    if (partial.xhsCookie.trim()) {
+      syncXhsCookieToSession(partial.xhsCookie).catch(() => {});
+    }
+  }
   persistSettings();
   return { ...settings };
 });
@@ -1681,7 +1704,37 @@ ipcMain.handle('pickMediaFile', async () => {
 // ---- 多平台媒体/短视频无水印提取 ----
 ipcMain.handle('extract-media', async (_e, input: string) => {
   dbg('[MediaExtractor] 开始解析: ' + (input || '').slice(0, 100));
-  return await extractMedia(input, { bilibiliCookie: settings.bilibiliCookie });
+  return await extractMedia(input, {
+    bilibiliCookie: settings.bilibiliCookie,
+    xhsCookie: settings.xhsCookie,
+    xhsLoggedIn: settings.xhsLoggedIn,
+  });
+});
+
+ipcMain.handle('open-xhs-login', async (e) => {
+  const win = winOf(e) || mainWindow;
+  const res = await openXhsLoginWindow(win);
+  if (res.ok && res.loggedIn) {
+    settings.xhsLoggedIn = true;
+    settings.xhsNickname = res.nickname || '小红书用户';
+    if (res.cookie) {
+      settings.xhsCookie = res.cookie;
+    }
+    persistSettings();
+  }
+  return {
+    ...res,
+    settings: { ...settings },
+  };
+});
+
+ipcMain.handle('clear-xhs-login', async () => {
+  await clearXhsSession();
+  settings.xhsLoggedIn = false;
+  settings.xhsNickname = '';
+  settings.xhsCookie = '';
+  persistSettings();
+  return { ...settings };
 });
 
 /**
@@ -1833,63 +1886,87 @@ ipcMain.handle(
   }
 );
 
-ipcMain.handle('download-extracted-image', async (e, args: { imageUrl: string; defaultName?: string }) => {
-  const { imageUrl, defaultName } = args;
-  const safeName = (defaultName || `image_${Date.now()}`).replace(/[\\/:*?"<>|]/g, '_').slice(0, 50);
-  const defaultPath = path.join(settings.outputDir || app.getPath('downloads'), `${safeName}.jpg`);
+ipcMain.handle(
+  'download-extracted-image',
+  async (e, args: { imageUrl: string; fallbackUrl?: string; defaultName?: string }) => {
+    const { imageUrl, fallbackUrl, defaultName } = args;
+    const safeName = (defaultName || `image_${Date.now()}`).replace(/[\\/:*?"<>|]/g, '_').slice(0, 50);
+    const defaultPath = path.join(settings.outputDir || app.getPath('downloads'), `${safeName}.jpg`);
 
-  const win = winOf(e) || mainWindow;
-  const saveRes = await dialog.showSaveDialog(win!, {
-    title: '保存高清无水印图片',
-    defaultPath,
-    filters: [{ name: '图片文件', extensions: ['jpg', 'png', 'webp'] }],
-  });
-  if (saveRes.canceled || !saveRes.filePath) return null;
+    const win = winOf(e) || mainWindow;
+    const saveRes = await dialog.showSaveDialog(win!, {
+      title: '保存高清无水印图片',
+      defaultPath,
+      filters: [{ name: '图片文件', extensions: ['jpg', 'png', 'webp'] }],
+    });
+    if (saveRes.canceled || !saveRes.filePath) return null;
 
-  const isXhs = imageUrl.includes('xiaohongshu.com') || imageUrl.includes('xhscdn.com');
-  const headers = isXhs
-    ? {
-        Referer: 'https://www.xiaohongshu.com/',
-        'User-Agent': PC_UA,
+    const buildHeaders = (u: string) =>
+      u.includes('xiaohongshu.com') || u.includes('xhscdn.com')
+        ? {
+            Referer: 'https://www.xiaohongshu.com/',
+            'User-Agent': PC_UA,
+          }
+        : undefined;
+
+    try {
+      await downloadMediaFile(imageUrl, saveRes.filePath, buildHeaders(imageUrl));
+    } catch (err) {
+      if (fallbackUrl && fallbackUrl !== imageUrl) {
+        await downloadMediaFile(fallbackUrl, saveRes.filePath, buildHeaders(fallbackUrl));
+      } else {
+        throw err;
       }
-    : undefined;
-
-  await downloadMediaFile(imageUrl, saveRes.filePath, headers);
-  return { path: saveRes.filePath, size: fs.statSync(saveRes.filePath).size };
-});
-
-ipcMain.handle('download-all-extracted-images', async (e, args: { images: string[]; title: string }) => {
-  const { images, title } = args;
-  if (!images || images.length === 0) return null;
-
-  const win = winOf(e) || mainWindow;
-  const folderRes = await dialog.showOpenDialog(win!, {
-    title: '选择保存图集的文件夹',
-    defaultPath: settings.outputDir || app.getPath('downloads'),
-    properties: ['openDirectory', 'createDirectory'],
-  });
-  if (folderRes.canceled || !folderRes.filePaths?.[0]) return null;
-
-  const safeTitle = (title || `images_${Date.now()}`).replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
-  const targetFolder = path.join(folderRes.filePaths[0], safeTitle);
-  fs.mkdirSync(targetFolder, { recursive: true });
-
-  for (let i = 0; i < images.length; i++) {
-    const imgUrl = images[i];
-    const padIdx = String(i + 1).padStart(2, '0');
-    const outPath = path.join(targetFolder, `${padIdx}.jpg`);
-    const isXhs = imgUrl.includes('xiaohongshu.com') || imgUrl.includes('xhscdn.com');
-    const headers = isXhs
-      ? {
-          Referer: 'https://www.xiaohongshu.com/',
-          'User-Agent': PC_UA,
-        }
-      : undefined;
-    await downloadMediaFile(imgUrl, outPath, headers);
+    }
+    return { path: saveRes.filePath, size: fs.statSync(saveRes.filePath).size };
   }
+);
 
-  return { folderPath: targetFolder, count: images.length };
-});
+ipcMain.handle(
+  'download-all-extracted-images',
+  async (e, args: { images: string[]; fallbackImages?: string[]; title: string }) => {
+    const { images, fallbackImages, title } = args;
+    if (!images || images.length === 0) return null;
+
+    const win = winOf(e) || mainWindow;
+    const folderRes = await dialog.showOpenDialog(win!, {
+      title: '选择保存图集的文件夹',
+      defaultPath: settings.outputDir || app.getPath('downloads'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (folderRes.canceled || !folderRes.filePaths?.[0]) return null;
+
+    const safeTitle = (title || `images_${Date.now()}`).replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
+    const targetFolder = path.join(folderRes.filePaths[0], safeTitle);
+    fs.mkdirSync(targetFolder, { recursive: true });
+
+    const buildHeaders = (u: string) =>
+      u.includes('xiaohongshu.com') || u.includes('xhscdn.com')
+        ? {
+            Referer: 'https://www.xiaohongshu.com/',
+            'User-Agent': PC_UA,
+          }
+        : undefined;
+
+    for (let i = 0; i < images.length; i++) {
+      const imgUrl = images[i];
+      const fallbackUrl = fallbackImages?.[i];
+      const padIdx = String(i + 1).padStart(2, '0');
+      const outPath = path.join(targetFolder, `${padIdx}.jpg`);
+      try {
+        await downloadMediaFile(imgUrl, outPath, buildHeaders(imgUrl));
+      } catch (err) {
+        if (fallbackUrl && fallbackUrl !== imgUrl) {
+          await downloadMediaFile(fallbackUrl, outPath, buildHeaders(fallbackUrl));
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    return { folderPath: targetFolder, count: images.length };
+  }
+);
 
 ipcMain.handle('extract-media-for-transcribe', async (e, args: { mediaInfo: ParsedMediaInfo }) => {
   const { mediaInfo } = args;

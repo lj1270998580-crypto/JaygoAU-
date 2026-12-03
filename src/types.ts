@@ -48,6 +48,10 @@ export interface Settings {
   sensenovaRoutingMode?: 'smart' | 'standard' | 'infographic';
   // ---- 哔哩哔哩画质增强配置 (SESSDATA Cookie) ----
   bilibiliCookie?: string;
+  // ---- 小红书账号授权配置 (内置扫码登录 / Cookie) ----
+  xhsCookie?: string;
+  xhsLoggedIn?: boolean;
+  xhsNickname?: string;
 }
 
 export interface SynthProgress {
@@ -182,9 +186,25 @@ export interface JaygoAPI {
   pickImageFile(): Promise<string | null>;
   // ---- 多平台媒体/短视频无水印提取 ----
   extractMedia(input: string): Promise<ParsedMediaInfo>;
-  downloadExtractedMedia(a: { mediaInfo: ParsedMediaInfo; type: 'video' | 'audio' }): Promise<{ path: string; size: number } | null>;
-  downloadExtractedImage(a: { imageUrl: string; defaultName?: string }): Promise<{ path: string; size: number } | null>;
-  downloadAllExtractedImages(a: { images: string[]; title: string }): Promise<{ folderPath: string; count: number } | null>;
+  openXhsLogin(): Promise<{
+    ok: boolean;
+    loggedIn: boolean;
+    canceled?: boolean;
+    nickname?: string;
+    userId?: string;
+    cookie?: string;
+    settings?: Settings;
+  }>;
+  clearXhsLogin(): Promise<Settings>;
+  downloadExtractedMedia(a: {
+    mediaInfo: ParsedMediaInfo;
+    type: 'video' | 'audio';
+    selectedResolutionId?: string;
+    selectedVideoUrl?: string;
+    selectedAudioUrl?: string;
+  }): Promise<{ path: string; size: number } | null>;
+  downloadExtractedImage(a: { imageUrl: string; fallbackUrl?: string; defaultName?: string }): Promise<{ path: string; size: number } | null>;
+  downloadAllExtractedImages(a: { images: string[]; fallbackImages?: string[]; title: string }): Promise<{ folderPath: string; count: number } | null>;
   extractMediaForTranscribe(a: { mediaInfo: ParsedMediaInfo }): Promise<{ filePath: string; fileName: string }>;
   showItemInFolder(path: string): Promise<boolean>;
   // ---- 历史文章与多格式文档解析 (.txt, *.md, *.pdf, *.docx, *.json, *.csv) ----
@@ -406,6 +426,7 @@ export interface ParsedMediaInfo {
   headers?: Record<string, string>;
   images?: string[];
   rawImages?: string[]; // 100% 超清无损原图列表 (去除 CDN 缩放/WebP压缩后的原图)
+  liveVideos?: string[]; // 小红书实况图 (LivePhoto) 附带的动态视频流
   resolutions?: MediaResolutionOption[]; // 可选清晰度列表（按画质从高到低排序）
   selectedResolutionId?: string;        // 默认选中的清晰度 ID
   needsAudioMerge?: boolean;            // 是否需要音视频合并

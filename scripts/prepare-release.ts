@@ -41,3 +41,26 @@ if (fs.existsSync(latestYmlPath)) {
   fs.writeFileSync(latestYmlPath, content, 'utf-8');
   console.log(`[Release] 已向 ${latestYmlPath} 注入最新版本 releaseNotes 说明`);
 }
+
+// 3. 自动清理本地 release-pkg 历史旧安装包，仅保留最新 2 个版本，避免占满磁盘
+try {
+  const pkgFiles = fs.readdirSync(buildDir);
+  const setupRegex = /^Jaygo\.AU\.Setup\.(\d+\.\d+\.\d+)\.exe$/i;
+  const versions = pkgFiles
+    .map((f) => f.match(setupRegex)?.[1])
+    .filter((v): v is string => Boolean(v))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  if (versions.length > 2) {
+    const staleVersions = versions.slice(0, versions.length - 2);
+    for (const ver of staleVersions) {
+      for (const suffix of ['', '.blockmap']) {
+        const target = path.join(buildDir, `Jaygo.AU.Setup.${ver}.exe${suffix}`);
+        if (fs.existsSync(target)) {
+          fs.unlinkSync(target);
+        }
+      }
+      console.log(`[Release] 已清理本地历史旧包: v${ver}`);
+    }
+  }
+} catch {}
