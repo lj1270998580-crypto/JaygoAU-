@@ -5,6 +5,7 @@ import { FORMATS, SAMPLE_RATES, RESOURCE_IDS, LANGUAGES } from '../lib/format';
 import { PRICING } from '../lib/pricing';
 import { ModelHubModal } from './ModelHubModal';
 import { getProviderDisplayName } from '../lib/modelHubTypes';
+import { evaluateCredentialStatus } from '../lib/credentialStatus';
 
 type SettingsTab = 'ai_models' | 'preferences' | 'system' | 'about';
 
@@ -169,12 +170,18 @@ export default function Settings() {
     }
   };
 
+  const credStatus = evaluateCredentialStatus({
+    hasVolcSpeechKey: hasKey,
+    modelHubSettings,
+    settings,
+  });
+
   const TABS: TabItem[] = [
     {
       id: 'ai_models',
       label: 'AI 模型与凭据',
       icon: '🔑',
-      badge: hasKey ? '已就绪' : undefined,
+      badge: credStatus.settingsTabBadge,
     },
     {
       id: 'preferences',
@@ -259,7 +266,7 @@ export default function Settings() {
           {/* 统一大模型中心 */}
           <SettingCard
             title="统一大模型中心 (Model Hub)"
-            desc="集中管理火山豆包、DeepSeek、阿里通义千问、智谱清言、Kimi 及自定义大模型，支持默认从服务商 API 实时拉取最新模型。"
+            desc="集中管理火山豆包、DeepSeek、阿里通义千问、硅基流动、智谱、Kimi 及自定义大模型，用于文案工坊、智能配图、口播语义剪辑与 AI 工作流（与下方火山语音 Key 独立）。"
             badge={
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/80 text-blue-600 dark:text-blue-300 font-mono font-bold">
                 {getProviderDisplayName(modelHubSettings?.defaultProvider || 'doubao', modelHubSettings?.providers?.[modelHubSettings?.defaultProvider || 'doubao'])} 默认驱动
@@ -294,7 +301,7 @@ export default function Settings() {
               <div className="p-3 rounded-xl border border-zinc-200/60 dark:border-zinc-800 bg-zinc-50/50 dark:bg-zinc-800/30">
                 <div className="text-[11px] text-zinc-400">已就绪服务商</div>
                 <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
-                  {Object.values(modelHubSettings?.providers || {}).filter((p) => p?.apiKey?.trim()).length} / {Object.keys(modelHubSettings?.providers || {}).length} 个
+                  {credStatus.modelHubReadyCount} / {credStatus.modelHubTotalCount} 个
                 </div>
               </div>
             </div>
@@ -303,7 +310,7 @@ export default function Settings() {
           {/* 火山引擎 X-Api-Key */}
           <SettingCard
             title="火山引擎 API Key (X-Api-Key)"
-            desc="从火山引擎控制台「API Key 管理」获取；本机加密安全存储，用于语音合成、声音复刻与录音识别调用。"
+            desc="仅用于语音合成、声音复刻与视音频转录调用；若仅使用上方大模型文案/配图/工作流，此处可不填。本机加密安全存储。"
             badge={
               hasKey ? (
                 <span className="text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-500/20 text-[10px] px-2 py-0.5 rounded-full font-medium">
@@ -311,7 +318,7 @@ export default function Settings() {
                 </span>
               ) : (
                 <span className="text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60 border border-amber-500/20 text-[10px] px-2 py-0.5 rounded-full font-medium">
-                  待配置
+                  待配置（语音功能用）
                 </span>
               )
             }
@@ -937,7 +944,7 @@ export default function Settings() {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-mono font-bold text-sm shadow-md shadow-blue-500/20">
-                  v{appVersion || '0.7.61'}
+                  v{appVersion || '0.7.62'}
                 </div>
                 <div>
                   <div className="text-sm font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">

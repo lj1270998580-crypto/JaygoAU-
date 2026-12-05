@@ -450,7 +450,7 @@ export function ModelHubModal({ open, onClose, settings, onSave }: Props) {
                 </span>
               </div>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                直接从各服务商 API 同步最新模型，告别硬编码滞后；一站式测试连通性与模型路由调度
+                直接从各服务商 API 同步最新模型，告别硬编码滞后；一站式驱动文案、配图、语义剪辑与工作流（语音合成/转录需另配火山 X-Api-Key）
               </p>
             </div>
           </div>

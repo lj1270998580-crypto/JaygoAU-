@@ -10,10 +10,30 @@ export interface ChangelogItem {
 
 export const CHANGELOGS: ChangelogItem[] = [
   {
+    version: '0.7.62',
+    date: '2026-12-05',
+    title: '客户端凭据状态分层精准识别 · 在线更新完成后自动重启双轨保障',
+    isLatest: true,
+    features: [
+      '【左下角系统状态胶囊分层识别 AI 凭据】新增统一凭据状态评估模块，区分「统一大模型中心（DeepSeek / 通义千问 / 硅基流动 / 豆包等）」与「火山引擎语音 X-Api-Key」两类凭据：仅配置大模型 API 时明确显示「大模型已连」与已就绪数量，不再误报红灯「无Key」',
+      '【更新后自动重启双轨兜底机制】重构安装脚本与 Electron 退出更新生命周期，彻底解决在线点击升级后文件更新完成却不自动启动新版软件的问题',
+    ],
+    improvements: [
+      '状态监视气泡面板新增「大模型中心」与「火山语音 Key」分项状态及「前往凭据设置 →」直达按钮；设置中心 AI 模型卡片与大模型中心弹窗同步补充各自适用范围说明',
+      '仅配置大模型中心但暂未配置火山语音 Key 时，客户端启动自动直达「AI 文案工坊」，避免每次启动被强制跳回设置页',
+      '升级安装时保留用户原有自定义安装目录，避免强制覆盖回默认路径',
+    ],
+    fixes: [
+      '修复 `oneClick=false` 静默更新依赖 Explorer COM 执行 `.lnk` 快捷方式偶发静默失效的问题，改为直接拉起安装目录 EXE 本体并附带 `Exec` 兜底重试',
+      '修复 `quit-install-update` 销毁窗口触发 `window-all-closed` 与 `electron-updater` 退出监听竞态、以及 `taskkill /T` 误伤子进程树导致更新后无法自启的隐患',
+      '修复 32 位 NSIS 在 64 位系统调用 `ie4uinit.exe` 缺失触发内部错误标志的问题',
+    ],
+  },
+  {
     version: '0.7.61',
     date: '2026-12-03',
     title: '小红书网页版一键扫码登录与全链路穿透 · 密钥安全加密与原子写盘加固 · 前端懒加载拆包与模块错误隔离',
-    isLatest: true,
+    isLatest: false,
     features: [
       '【小红书内置一键扫码登录与 Cookie 双轨授权】无水印提取新增「📕 小红书授权」面板，支持直接唤起内置安全登录窗口扫码登录（持久化会话）或手动粘贴浏览器 Cookie，彻底攻克小红书网页版（discovery/item、explore、pc_web）强制登录墙',
       '【小红书双端解析引擎重构与实况图支持】全面升级 parseXiaohongshu：引入 PC/移动端双轨探测、CDP Feed 接口抓包、Vue 3 响应式循环引用安全解包及 noteDetailMap 多键匹配；同步支持提取小红书实况图（LivePhoto）内置动态视频流，无损原图下载自动兼容回退',

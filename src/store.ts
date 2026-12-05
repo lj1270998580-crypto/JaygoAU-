@@ -55,6 +55,7 @@ export type Tab = 'settings' | 'clone' | 'voices' | 'synth' | 'library' | 'trans
 export type { LibraryItem } from './types';
 import type { ModelHubSettings, ModelProviderType, ConfiguredProvider } from './lib/modelHubTypes';
 import { DEFAULT_MODEL_HUB_SETTINGS } from './lib/modelHubTypes';
+import { evaluateCredentialStatus } from './lib/credentialStatus';
 import type { CanvasConfig, CustomStickerPatch, SubtitleItem, SubtitleStyleConfig } from './lib/talkEditor/types';
 
 export interface PendingIllustratorData {
@@ -330,11 +331,17 @@ export const useStore = create<AppState>((set, get) => ({
       } catch {}
     }
 
+    const initialCredStatus = evaluateCredentialStatus({
+      hasVolcSpeechKey: hasKey,
+      modelHubSettings: finalModelHub,
+      settings,
+    });
+
     set({
       settings: { ...settings, library: merged },
       hasKey,
       library: merged,
-      tab: hasKey ? 'synth' : 'settings',
+      tab: hasKey ? 'synth' : initialCredStatus.modelHubReadyCount > 0 ? 'script' : 'settings',
       officialVoiceId: initialOfficialVoice,
       selectedVoiceId: initialSelectedVoice,
     });

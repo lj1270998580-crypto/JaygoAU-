@@ -2250,6 +2250,7 @@ function initAutoUpdater() {
     dbg('setFeedURL error: ' + (e?.stack || e));
   }
   autoUpdater.autoDownload = false;          // 由用户手动触发下载
+  autoUpdater.autoInstallOnAppQuit = false;  // 仅通过明确更新操作触发安装，避免退出竞态吞掉 --force-run
   autoUpdater.autoRunAppAfterInstall = true;  // 安装后自动重新打开
 
   autoUpdater.on('checking-for-update', () => broadcastUpdate({ type: 'checking' }));
@@ -2302,6 +2303,13 @@ ipcMain.handle('download-update', async () => {
 ipcMain.handle('quit-install-update', () => {
   dbg('用户触发 quit-install-update，准备退出并执行安装包更新');
   isQuitting = true;
+  autoUpdater.autoInstallOnAppQuit = false;
+  app.removeAllListeners('window-all-closed');
+
+  if (powerSaveBlockerId !== null && powerSaveBlocker.isStarted(powerSaveBlockerId)) {
+    try { powerSaveBlocker.stop(powerSaveBlockerId); } catch {}
+    powerSaveBlockerId = null;
+  }
 
   if (tray) {
     try { tray.destroy(); } catch {}
@@ -2315,13 +2323,13 @@ ipcMain.handle('quit-install-update', () => {
     } catch {}
   }
 
-  // 静默安装并重新打开（NSIS /S + 自动重启）
+  // 静默安装并重新打开（NSIS /S + --force-run + installer.nsh 双轨兜底自启）
   autoUpdater.quitAndInstall(true, true);
 
   // 兜底保护：防止某些 Windows 系统下 Node/Electron 主进程未及时释放句柄导致文件占用冲突
   setTimeout(() => {
     app.exit(0);
-  }, 1000);
+  }, 1500);
 
   return { ok: true };
 });

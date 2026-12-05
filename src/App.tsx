@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, lazy, Suspense, type ReactNode } from 'react';
 import { useStore, type Tab } from './store';
+import { evaluateCredentialStatus } from './lib/credentialStatus';
 import { api } from './lib/ipc';
 import BrandLogo from './components/BrandLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -180,8 +181,37 @@ const TAB_BREADCRUMBS: Record<Tab, { group: string; label: string }> = {
 
 // 左下角三合一系统状态胶囊
 function SystemStatusCapsule() {
-  const { hasKey, balance, refreshBalance, appVersion, update, checkUpdates, downloadUpdate, quitInstallUpdate, setChangelogOpen } =
-    useStore();
+  const {
+    hasKey,
+    modelHubSettings,
+    settings,
+    balance,
+    refreshBalance,
+    appVersion,
+    update,
+    checkUpdates,
+    downloadUpdate,
+    quitInstallUpdate,
+    setChangelogOpen,
+    setTab,
+  } = useStore();
+  const credStatus = evaluateCredentialStatus({
+    hasVolcSpeechKey: hasKey,
+    modelHubSettings,
+    settings,
+  });
+  const dotClass =
+    credStatus.capsuleTone === 'emerald'
+      ? 'bg-emerald-500 shadow-xs shadow-emerald-500/50'
+      : credStatus.capsuleTone === 'blue'
+      ? 'bg-blue-500 shadow-xs shadow-blue-500/50'
+      : 'bg-rose-400 animate-ping';
+  const popoverBadgeClass =
+    credStatus.capsuleTone === 'emerald'
+      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
+      : credStatus.capsuleTone === 'blue'
+      ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400'
+      : 'bg-rose-50 dark:bg-rose-950/60 text-rose-500';
   const [openDetail, setOpenDetail] = useState(false);
   const capsuleRef = useRef<HTMLDivElement | null>(null);
 
@@ -213,17 +243,13 @@ function SystemStatusCapsule() {
             ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400'
             : 'border-zinc-200/80 dark:border-zinc-800/80 bg-white/80 dark:bg-[#151518]/90 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300 dark:hover:border-zinc-700'
         }`}
-        title="点击查看连接与账户余额明细"
+        title="点击查看连接、凭据与账户余额明细"
       >
-        {/* 左侧：连接小绿灯 */}
+        {/* 左侧：连接状态灯 */}
         <div className="flex items-center gap-1.5 min-w-0">
-          <span
-            className={`inline-block h-2 w-2 rounded-full shrink-0 ${
-              hasKey ? 'bg-emerald-500 shadow-xs shadow-emerald-500/50' : 'bg-rose-400 animate-ping'
-            }`}
-          />
+          <span className={`inline-block h-2 w-2 rounded-full shrink-0 ${dotClass}`} />
           <span className="font-medium truncate text-zinc-800 dark:text-zinc-200">
-            {balance ? `¥${balance.available.toFixed(2)}` : hasKey ? '已连接' : '无Key'}
+            {balance ? `¥${balance.available.toFixed(2)}` : credStatus.capsuleLabel}
           </span>
         </div>
 
@@ -236,7 +262,7 @@ function SystemStatusCapsule() {
           ) : update.checking ? (
             <span className="text-[10px] text-blue-500 animate-pulse">检查中…</span>
           ) : (
-            <span>v{appVersion || '0.3.0'}</span>
+            <span>v{appVersion || '0.7.62'}</span>
           )}
         </div>
       </div>
@@ -246,15 +272,45 @@ function SystemStatusCapsule() {
         <div className="absolute bottom-10 left-0 w-64 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-[#18181c] p-3.5 shadow-xl shadow-black/10 z-50 animate-fade-in text-xs space-y-3">
           <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
             <span className="font-semibold text-zinc-900 dark:text-zinc-100">系统状态监视</span>
-            <span
-              className={`px-1.5 py-0.5 rounded text-[10px] ${
-                hasKey
-                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400'
-                  : 'bg-rose-50 dark:bg-rose-950/60 text-rose-500'
-              }`}
-            >
-              {hasKey ? 'API Key 正常' : '未配置 Key'}
+            <span className={`px-1.5 py-0.5 rounded text-[10px] ${popoverBadgeClass}`}>
+              {credStatus.popoverBadge}
             </span>
+          </div>
+
+          {/* 凭据明细：大模型中心 vs 火山语音 Key */}
+          <div className="space-y-1.5 text-[11.5px] pb-2 border-b border-zinc-100 dark:border-zinc-800">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-zinc-500 dark:text-zinc-400">大模型中心:</span>
+              {credStatus.modelHubReadyCount > 0 ? (
+                <span className="font-medium text-emerald-600 dark:text-emerald-400 truncate">
+                  已就绪 {credStatus.modelHubReadyCount} 个
+                </span>
+              ) : (
+                <span className="text-zinc-400">未配置</span>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-zinc-500 dark:text-zinc-400">火山语音 Key:</span>
+              {hasKey ? (
+                <span className="font-medium text-emerald-600 dark:text-emerald-400">已配置</span>
+              ) : (
+                <span className="text-amber-600 dark:text-amber-400">未配置 (语音/转录用)</span>
+              )}
+            </div>
+            {(!hasKey || credStatus.modelHubReadyCount === 0) && (
+              <div className="flex justify-end pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenDetail(false);
+                    setTab('settings');
+                  }}
+                  className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer font-medium"
+                >
+                  前往凭据设置 →
+                </button>
+              </div>
+            )}
           </div>
 
           {/* 余额详情 */}
@@ -281,7 +337,7 @@ function SystemStatusCapsule() {
           <div className="pt-2 border-t border-zinc-100 dark:border-zinc-800 space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-zinc-500 dark:text-zinc-400 font-mono text-[11px]">
-                当前版本：v{appVersion || '0.6.3'}
+                当前版本：v{appVersion || '0.7.62'}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -333,7 +389,7 @@ function SystemStatusCapsule() {
                       {update.available.releaseNotes.trim()}
                     </div>
                   ) : (
-                    <span>新增小红书扫码登录与网页版无水印提取 · 密钥全面升级加密存储 · 启动拆包懒加载提速。点击右上角“查看详情”查看完整更新说明。</span>
+                    <span>点击右上角“查看详情”可浏览本次完整版本更新说明。</span>
                   )}
                 </div>
 
