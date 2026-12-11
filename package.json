@@ -1,6 +1,6 @@
 {
   "name": "jaygo-au",
-  "version": "0.7.62",
+  "version": "0.7.63",
   "description": "Jaygo AU — 全能 AI 自媒体创作工作台 (语音合成 · 声音复刻 · 蝉镜数字人 · 媒体提取 · 智能转录)",
   "private": true,
   "author": "Jaygo",
@@ -9,7 +9,8 @@
     "jaygo-mcp": "./mcp/server.ts"
   },
   "scripts": {
-    "dev": "concurrently -n vite,electron -k \"vite\" \"cross-env DEV=1 tsc -p tsconfig.electron.json && tsx electron/main.ts\"",
+    "dev": "concurrently -n vite,electron -k \"vite\" \"npm run dev:electron\"",
+    "dev:electron": "tsc -p tsconfig.electron.json && cross-env DEV=1 electron .",
     "build": "npm run typecheck && vite build && tsc -p tsconfig.electron.json && node -e \"require('fs').copyFileSync('build/icon.ico', 'dist-electron/icon.ico')\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test tests/*.test.ts",

@@ -22,7 +22,16 @@ import {
   writeJsonAtomicSync,
   serializeSettingsWithSecrets,
   restoreSettingsSecrets,
+  needsModelHubSecretMigration,
 } from './settingsStore';
+import { diagnoseVoiceQuery, getVoiceBody, makeSpeakerId, type VoiceDiagnostic } from './volcVoice';
+
+const isDevelopment = !app.isPackaged && process.env.DEV === '1';
+if (isDevelopment) {
+  const devProfile = app.commandLine.getSwitchValue('user-data-dir') || path.join(app.getPath('appData'), 'Jaygo AU Dev');
+  fs.mkdirSync(devProfile, { recursive: true });
+  app.setPath('userData', devProfile);
+}
 
 // 单实例互斥锁：防止用户重复多次点击快捷方式启动多个进程导致内存泄漏或配置冲突
 const gotTheLock = app.requestSingleInstanceLock();
@@ -50,7 +59,7 @@ if (process.env.JAYGO_HEADLESS === '1') {
 declare const __dirname: string;
 
 // ---- 启动诊断日志（定位「打不开」问题，确认修复后可移除） ----
-const DEBUG_LOG = path.join(process.env.TEMP || 'C:\\Temp', 'jaygo-debug.log');
+const DEBUG_LOG = path.join(isDevelopment ? app.getPath('userData') : (process.env.TEMP || 'C:\\Temp'), 'jaygo-debug.log');
 function dbg(msg: string) {
   try {
     fs.appendFileSync(DEBUG_LOG, `[${new Date().toISOString()}] ${msg}\n`);
@@ -236,16 +245,6 @@ ipcMain.handle('delete-illustration-history', async (_, args: { id: string; reco
   }
 });
 
-// get_voice 请求体必须按音色 ID 类型区分（官方文档 6561/2535742）：
-//  - 后付费音色（custom_ 开头）：{ speaker_id: 'custom_speaker_id', custom_speaker_id: xxx }
-//  - 控制台复刻/预付费音色（S_ 开头或其它）：{ speaker_id: xxx }
-// 用错格式时服务端不报 4xx，而是直接 500 —— 这就是"测试 API 显示 500"的根因。
-function getVoiceBody(id: string): Record<string, string> {
-  return id.startsWith('custom_')
-    ? { speaker_id: 'custom_speaker_id', custom_speaker_id: id }
-    : { speaker_id: id };
-}
-
 let settings: Settings = loadSettings();
 
 function loadSettings(): Settings {
@@ -266,12 +265,12 @@ function loadSettings(): Settings {
   }
 }
 
-function persistSettings() {
+function persistSettings(nextSettings: Settings = settings) {
   // 关键：apiKeyEnc 不属于 Settings 结构但存在同一文件里，
   // 这里必须原样带回，否则任何一次持久化都会把 API Key 抹掉。
   const prevRaw = loadSettingsRaw();
   const prevApiKeyEnc = prevRaw.apiKeyEnc;
-  const protectedDisk = serializeSettingsWithSecrets(settings, safeStorage, {
+  const protectedDisk = serializeSettingsWithSecrets(nextSettings, safeStorage, {
     apiKeyEnc: prevApiKeyEnc,
   });
   writeJsonAtomicSync(settingsPath(), protectedDisk);
@@ -299,9 +298,8 @@ function loadSettingsRaw(): any {
 
 function setApiKey(key: string) {
   const raw = loadSettingsRaw();
-  const apiKeyEnc = !safeStorage.isEncryptionAvailable()
-    ? Buffer.from(key).toString('base64')
-    : safeStorage.encryptString(key).toString('base64');
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('系统加密不可用，无法保存火山语音 API Key。');
+  const apiKeyEnc = safeStorage.encryptString(key).toString('base64');
   const protectedDisk = serializeSettingsWithSecrets(settings, safeStorage, {
     apiKeyEnc,
   });
@@ -319,15 +317,6 @@ function clearApiKey() {
 
 function uuid() {
   return crypto.randomUUID();
-}
-
-function makeSpeakerId(name: string): string {
-  const base = (name || '')
-    .trim()
-    .replace(/[^\w\u4e00-\u9fa5]/g, '_')
-    .slice(0, 16);
-  const rnd = crypto.randomBytes(3).toString('hex');
-  return `jaygo_${base ? base + '_' : ''}${rnd}`;
 }
 
 function extForFormat(f: string): string {
@@ -668,8 +657,9 @@ function createWindow() {
   });
 
   const html = path.join(__dirname, '../dist/index.html');
-  if (process.env.DEV) {
-    win.loadURL('http://localhost:5173');
+  if (isDevelopment) {
+    win.loadURL('http://localhost:5173').then(() => dbg('Vite 页面加载成功'))
+      .catch((err) => dbg('Vite 页面加载失败: ' + err));
   } else {
     dbg('准备 loadFile: ' + html);
     win.loadFile(html).then(() => dbg('loadFile 成功')).catch((e) => dbg('loadFile 失败: ' + e));
@@ -681,6 +671,13 @@ app.whenReady().then(() => {
   dbg('app ready');
   // Electron ready 后 Windows DPAPI safeStorage 才可用，重新加载一次以完整解密所有受保护密钥
   settings = loadSettings();
+  if (needsModelHubSecretMigration(loadSettingsRaw(), settings)) {
+    try {
+      persistSettings();
+    } catch {
+      dbg('大模型凭据加密迁移失败，旧配置保留以便下次重试');
+    }
+  }
   if (settings.xhsCookie) {
     syncXhsCookieToSession(settings.xhsCookie).catch(() => {});
   }
@@ -722,7 +719,7 @@ app.whenReady().then(() => {
     dbg('createTray 抛错: ' + (e?.stack || e));
   }
   try {
-    initAutoUpdater();
+    if (!isDevelopment) initAutoUpdater();
   } catch (e: any) {
     dbg('initAutoUpdater 抛错: ' + (e?.stack || e));
   }
@@ -787,7 +784,13 @@ app.on('window-all-closed', () => {
 
 // ---- IPC: 设置与密钥 ----
 ipcMain.handle('getSettings', () => ({ ...settings }));
-ipcMain.handle('hasApiKey', () => !!loadSettingsRaw().apiKeyEnc);
+ipcMain.handle('hasApiKey', () => {
+  try {
+    return Boolean(getApiKey());
+  } catch {
+    return false;
+  }
+});
 ipcMain.handle('setApiKey', (_e, key: string) => {
   if (!key || !key.trim()) throw new Error('API Key 不能为空');
   setApiKey(key.trim());
@@ -798,14 +801,15 @@ ipcMain.handle('clearApiKey', () => {
   return true;
 });
 ipcMain.handle('saveSettings', (_e, partial: Partial<Settings>) => {
-  settings = { ...settings, ...partial, voices: settings.voices };
+  const nextSettings = { ...settings, ...partial, voices: settings.voices };
   if (partial.outputDir) fs.mkdirSync(partial.outputDir, { recursive: true });
+  persistSettings(nextSettings);
+  settings = nextSettings;
   if (typeof partial.xhsCookie === 'string') {
     if (partial.xhsCookie.trim()) {
       syncXhsCookieToSession(partial.xhsCookie).catch(() => {});
     }
   }
-  persistSettings();
   return { ...settings };
 });
 
@@ -871,10 +875,9 @@ ipcMain.handle('cloneVoice', async (_e, args: { name: string; filePath: string; 
   const buf = fs.readFileSync(args.filePath);
   const b64 = buf.toString('base64');
   const ext = (path.extname(args.filePath).slice(1) || 'wav').toLowerCase();
-  const speakerId = makeSpeakerId(args.name);
-  const body: any = {
-    speaker_id: 'custom_speaker_id',
-    custom_speaker_id: speakerId,
+  const speakerId = makeSpeakerId();
+  const body = {
+    ...getVoiceBody(speakerId),
     audio: { data: b64, format: ext },
     language: args.language ?? 0,
     extra_params: { voice_clone_denoise_model_id: args.denoise ? '' : undefined },
@@ -883,6 +886,7 @@ ipcMain.handle('cloneVoice', async (_e, args: { name: string; filePath: string; 
     'X-Api-Key': key,
     'X-Api-Request-Id': uuid(),
   }, body);
+  if (json?.code) throw new Error(`火山引擎拒绝了训练请求：${json.message || json.code}`);
   const status = json?.status ?? 1;
   const rec: VoiceRecord = {
     id: speakerId,
@@ -915,19 +919,21 @@ ipcMain.handle('queryVoice', async (_e, speakerId: string) => {
 });
 
 // ---- 诊断 API Key（只读） ----
-// 策略：优先用本机已记录的真实音色 ID 探测（结果最准）；
-// 没有则用一次性探测 ID。注意：火山对「不存在的音色 ID」可能直接返回 500，
-// 所以 5xx 不能当作 Key 有问题 —— 它反而说明请求已通过鉴权网关、网络也通。
-ipcMain.handle('testApiKey', async () => {
+ipcMain.handle('testApiKey', async (): Promise<VoiceDiagnostic> => {
   let key: string;
   try {
     key = getApiKey();
-  } catch (e: any) {
-    return { ok: false, stage: 'no-key', status: 0, keyValid: false, resourceGranted: false, message: e?.message || '未配置 API Key' };
+  } catch {
+    return { ok: false, stage: 'no-key', status: 0, keyValid: false, resourceGranted: null,
+      message: '请先保存火山语音 API Key，再测试连接。' };
   }
 
-  const probeId = settings.voices[0]?.id || 'jaygo_probe_00000000';
-  const usingRealVoice = Boolean(settings.voices[0]?.id);
+  const voice = settings.voices.find((item) => item.id && [2, 4].includes(item.status))
+    ?? settings.voices.find((item) => item.id);
+  if (!voice) {
+    return { ok: false, stage: 'no-voice', status: 0, keyValid: null, resourceGranted: null,
+      message: '已保存 API Key。要验证声音复刻权限，请先在「我的音色」导入该项目的真实音色 ID，或完成一次声音复刻。' };
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
@@ -939,88 +945,16 @@ ipcMain.handle('testApiKey', async () => {
         'X-Api-Key': key,
         'X-Api-Request-Id': uuid(),
       },
-      body: JSON.stringify(getVoiceBody(probeId)),
+      body: JSON.stringify(getVoiceBody(voice.id)),
       signal: controller.signal,
     });
+    const payload = await res.json().catch(() => null);
+    return diagnoseVoiceQuery(res.status, payload ?? {}, voice.name);
+  } catch {
+    return { ok: false, stage: 'network', status: 0, keyValid: null, resourceGranted: null,
+      message: '无法连接火山引擎或请求超时（15 秒）。请检查网络后重试。' };
+  } finally {
     clearTimeout(timer);
-    const text = await res.text().catch(() => '');
-    let json: any = {};
-    try {
-      json = JSON.parse(text);
-    } catch {
-      json = { raw: text };
-    }
-
-    if (res.status === 200) {
-      return {
-        ok: true,
-        status: 200,
-        keyValid: true,
-        resourceGranted: true,
-        message: usingRealVoice
-          ? `✅ Key 有效，声音复刻资源已授权（已用你的音色「${settings.voices[0].name}」验证）。可以正常训练和合成。`
-          : '✅ Key 有效，声音复刻资源已授权。可以正常训练和合成。',
-      };
-    }
-
-    if (res.status >= 500) {
-      return {
-        ok: false,
-        status: res.status,
-        keyValid: true,
-        resourceGranted: true,
-        serverError: true,
-        message:
-          `⚠️ 服务返回 ${res.status}（服务器内部错误）。这通常**不代表 Key 有问题** —— 请求已经通过鉴权（没有被 401/403 拒绝），网络也是通的。\n` +
-          (usingRealVoice
-            ? `这次是用你的音色「${settings.voices[0].name}」探测的，可能是该音色状态异常或服务端临时故障，稍后重试即可。`
-            : '因为还没有任何音色，本次用了一次性探测 ID；火山在查询不存在的音色时可能直接返回 500。建议先到「我的音色」批量导入你的真实音色 ID，再回来测一次。') +
-          `\n服务端原文：${(json?.message || text || '').slice(0, 160)}`,
-      };
-    }
-    if (res.status === 401) {
-      return {
-        ok: false,
-        status: 401,
-        keyValid: false,
-        resourceGranted: false,
-        message:
-          '❌ API Key 无效（401）：请确认使用的是火山引擎【新版控制台】的 API Key（console.volcengine.com/speech/new/setting/apikeys），且粘贴时不含多余空格或换行。旧控制台（speech/app）的 appid+access_token 与此 Key 体系不通用。',
-      };
-    }
-    if (res.status === 403) {
-      const msg = json?.message || text || '';
-      const notGranted = /resource not granted|not granted|未授权|forbidden/i.test(msg);
-      return {
-        ok: false,
-        status: 403,
-        keyValid: true,
-        resourceGranted: false,
-        message: notGranted
-          ? '🔑 Key 有效，但【声音复刻资源未授权】（403）：请到火山引擎控制台为当前 API Key 开通「语音合成大模型 - 声音复刻」资源（resource_id=volc.megatts.timbre），并确认已开通后付费/购买音色槽位。代码层配置已经正确，这是账号侧的权限问题。'
-          : `🔑 Key 被拒绝（403）：${msg.slice(0, 220)}`,
-      };
-    }
-    return {
-      ok: false,
-      status: res.status,
-      keyValid: null,
-      resourceGranted: null,
-      message: `请求返回 ${res.status}：${(json?.message || text || '').slice(0, 220)}`,
-    };
-  } catch (e: any) {
-    clearTimeout(timer);
-    const net = /abort|timeout|fetch failed|ENOTFOUND|ECONN|network/i.test(e?.message || '');
-    return {
-      ok: false,
-      status: 0,
-      keyValid: null,
-      resourceGranted: null,
-      network: net,
-      message: net
-        ? '🌐 网络不通或请求超时（15s）：请检查本机网络连接、代理/VPN 设置，或稍后重试。'
-        : `请求异常：${e?.message || String(e)}`,
-    };
   }
 });
 
@@ -2271,6 +2205,7 @@ function initAutoUpdater() {
 ipcMain.handle('get-app-version', () => app.getVersion());
 
 ipcMain.handle('check-updates', async () => {
+  if (isDevelopment) return { ok: true };
   try {
     const defaultYml = path.join(process.resourcesPath, 'app-update.yml');
     if (!fs.existsSync(defaultYml)) {

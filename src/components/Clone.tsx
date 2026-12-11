@@ -66,8 +66,11 @@ export default function Clone() {
       setPreview(null);
       setName('');
       setTab('voices');
-    } catch (e: any) {
-      showToast(e?.message || '复刻失败', 'err');
+    } catch (error) {
+      const message = error instanceof Error
+        ? error.message.replace(/^Error invoking remote method ['"]cloneVoice['"]:\s*(?:Error:\s*)?/, '')
+        : '';
+      showToast(message || '复刻失败，请重试。', 'err');
     } finally {
       setBusy(false);
     }

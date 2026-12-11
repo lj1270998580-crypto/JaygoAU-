@@ -79,6 +79,8 @@ export function serializeSettingsWithSecrets(
     const jsonStr = JSON.stringify(secrets);
     if (codec.isEncryptionAvailable()) {
       disk.secretsEnc = `dpapi:${codec.encryptString(jsonStr).toString('base64')}`;
+    } else if (secrets.modelHubApiKeys) {
+      throw new Error('系统加密不可用，无法保存大模型 API Key。');
     } else {
       disk.secretsEnc = `b64:${Buffer.from(jsonStr, 'utf-8').toString('base64')}`;
     }
@@ -91,6 +93,17 @@ export function serializeSettingsWithSecrets(
   }
 
   return disk;
+}
+
+export function needsModelHubSecretMigration(raw: Record<string, any>, restored: Record<string, any>): boolean {
+  if (hasModelHubKeys(raw)) return true;
+  return typeof raw.secretsEnc === 'string' && !raw.secretsEnc.startsWith('dpapi:') && hasModelHubKeys(restored);
+}
+
+function hasModelHubKeys(settings: Record<string, any>): boolean {
+  return Object.values(settings.modelHubSettings?.providers ?? {}).some((config: any) =>
+    typeof config?.apiKey === 'string' && config.apiKey.length > 0,
+  );
 }
 
 /**

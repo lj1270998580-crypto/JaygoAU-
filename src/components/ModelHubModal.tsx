@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import type { ModelHubSettings, ModelProviderType, ProviderCategory, ConfiguredProvider, ProviderPreset } from '../lib/modelHubTypes';
 import { PRESET_PROVIDERS, DEFAULT_MODEL_HUB_SETTINGS, isCustomProvider, getProviderDisplayName } from '../lib/modelHubTypes';
 import { testConnection, fetchProviderModels } from '../lib/modelHubService';
@@ -29,7 +29,7 @@ interface Props {
   open: boolean;
   onClose: () => void;
   settings: ModelHubSettings;
-  onSave: (settings: ModelHubSettings) => void;
+  onSave: (settings: ModelHubSettings) => Promise<boolean>;
 }
 
 const CATEGORY_LABELS: Record<ProviderCategory, { label: string; icon: string }> = {
@@ -78,6 +78,8 @@ const QUICK_BASE_URLS = [
 export function ModelHubModal({ open, onClose, settings, onSave }: Props) {
   const safeInitialSettings = useMemo(() => sanitizeModelHubSettings(settings), [settings]);
   const [formData, setFormData] = useState<ModelHubSettings>(safeInitialSettings);
+  const formDataRef = useRef(safeInitialSettings);
+  const [saving, setSaving] = useState(false);
 
   const [activeTab, setActiveTab] = useState<string>(() => {
     return safeInitialSettings?.defaultProvider || 'doubao';
@@ -91,10 +93,10 @@ export function ModelHubModal({ open, onClose, settings, onSave }: Props) {
   const [copiedModel, setCopiedModel] = useState(false);
 
   useEffect(() => {
-    if (settings) {
-      setFormData(sanitizeModelHubSettings(settings));
-    }
-  }, [settings, open]);
+    if (!open || settings === formDataRef.current) return;
+    formDataRef.current = safeInitialSettings;
+    setFormData(safeInitialSettings);
+  }, [settings, safeInitialSettings, open]);
 
   useEffect(() => {
     setTestResult(null);
@@ -167,12 +169,10 @@ export function ModelHubModal({ open, onClose, settings, onSave }: Props) {
       : (currentProvider.customModelName || currentProvider.selectedModel || (Array.isArray(currentProvider.availableModels) && currentProvider.availableModels[0]) || '');
 
   const updateFormData = (updater: (prev: ModelHubSettings) => ModelHubSettings) => {
-    setFormData((prev) => {
-      const sanitizedPrev = sanitizeModelHubSettings(prev);
-      const next = sanitizeModelHubSettings(updater(sanitizedPrev));
-      onSave(next);
-      return next;
-    });
+    const next = sanitizeModelHubSettings(updater(formDataRef.current));
+    formDataRef.current = next;
+    setFormData(next);
+    void onSave(next);
   };
 
   const handleAddCustomProvider = () => {
@@ -422,16 +422,30 @@ export function ModelHubModal({ open, onClose, settings, onSave }: Props) {
     useStore.getState().showToast(`已复制模型 ID: ${id}`, 'ok');
   };
 
-  const handleSaveAndClose = () => {
-    onSave(formData);
-    useStore.getState().showToast('大模型配置已成功保存并固化至本地！', 'ok');
-    onClose();
+  const handleSaveAndClose = async () => {
+    const current = formDataRef.current;
+    setSaving(true);
+    try {
+      if (await onSave(current)) {
+        if (formDataRef.current === current) {
+          useStore.getState().showToast('大模型配置已加密保存', 'ok');
+          onClose();
+        }
+      } else {
+        useStore.getState().showToast('大模型配置保存失败，请重试。', 'err');
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (!open) return null;
 
   return (
-    <ErrorBoundary fallbackTitle="统一大模型中心加载异常" onReset={() => setFormData(DEFAULT_MODEL_HUB_SETTINGS)}>
+    <ErrorBoundary fallbackTitle="统一大模型中心加载异常" onReset={() => {
+      formDataRef.current = DEFAULT_MODEL_HUB_SETTINGS;
+      setFormData(DEFAULT_MODEL_HUB_SETTINGS);
+    }}>
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
       <div className="w-full max-w-4xl bg-white dark:bg-[#121318] border border-zinc-200 dark:border-zinc-800 rounded-3xl shadow-2xl flex flex-col max-h-[88vh] overflow-hidden">
         {/* 顶部 Header */}
@@ -455,10 +469,8 @@ export function ModelHubModal({ open, onClose, settings, onSave }: Props) {
             </div>
           </div>
           <button
-            onClick={() => {
-              onSave(formData);
-              onClose();
-            }}
+            onClick={handleSaveAndClose}
+            disabled={saving}
             className="w-8 h-8 rounded-xl hover:bg-zinc-200/60 dark:hover:bg-zinc-800 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 flex items-center justify-center transition cursor-pointer text-sm"
             title="保存并关闭"
           >
@@ -958,20 +970,19 @@ export function ModelHubModal({ open, onClose, settings, onSave }: Props) {
           </div>
           <div className="flex items-center gap-2.5">
             <button
-              onClick={() => {
-                onSave(formData);
-                onClose();
-              }}
+              onClick={handleSaveAndClose}
+              disabled={saving}
               className="px-4 py-2 rounded-xl text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition cursor-pointer"
             >
               关闭
             </button>
             <button
               onClick={handleSaveAndClose}
+              disabled={saving}
               className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-md shadow-blue-500/20 transition flex items-center gap-1.5 cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>保存所有配置</span>
+              <span>{saving ? '保存中…' : '保存所有配置'}</span>
             </button>
           </div>
         </div>

@@ -56,6 +56,7 @@ export type { LibraryItem } from './types';
 import type { ModelHubSettings, ModelProviderType, ConfiguredProvider } from './lib/modelHubTypes';
 import { DEFAULT_MODEL_HUB_SETTINGS } from './lib/modelHubTypes';
 import { evaluateCredentialStatus } from './lib/credentialStatus';
+import { migrateLegacyModelHubSettings } from './lib/modelHubStorage';
 import type { CanvasConfig, CustomStickerPatch, SubtitleItem, SubtitleStyleConfig } from './lib/talkEditor/types';
 
 export interface PendingIllustratorData {
@@ -126,7 +127,7 @@ interface AppState {
   sidebarCollapsed: boolean;
   toggleSidebarCollapsed: () => void;
   modelHubSettings: ModelHubSettings;
-  setModelHubSettings: (s: ModelHubSettings) => void;
+  setModelHubSettings: (s: ModelHubSettings) => Promise<boolean>;
   pendingSynthText: { text: string; voiceId?: string } | null;
   setPendingSynthText: (p: { text: string; voiceId?: string } | null) => void;
   pendingAvatarText: string | null;
@@ -194,16 +195,6 @@ export function sanitizeModelHubSettings(parsed: any): ModelHubSettings {
   };
 }
 
-function getInitialModelHubSettings(): ModelHubSettings {
-  try {
-    const raw = localStorage.getItem('jaygo_model_hub_settings_v1');
-    if (raw) {
-      return sanitizeModelHubSettings(JSON.parse(raw));
-    }
-  } catch {}
-  return DEFAULT_MODEL_HUB_SETTINGS;
-}
-
 function applyTheme(th: 'light' | 'dark') {
   if (th === 'dark') {
     document.documentElement.classList.add('dark');
@@ -261,16 +252,15 @@ export const useStore = create<AppState>((set, get) => ({
       localStorage.setItem('jaygo_sidebar_collapsed', String(next));
     } catch {}
   },
-  modelHubSettings: getInitialModelHubSettings(),
-  setModelHubSettings: (s) => {
+  modelHubSettings: DEFAULT_MODEL_HUB_SETTINGS,
+  setModelHubSettings: async (s) => {
     set({ modelHubSettings: s });
     try {
-      localStorage.setItem('jaygo_model_hub_settings_v1', JSON.stringify(s));
-    } catch {}
-    // 关键修复：立即通过 Electron IPC 持久化写到硬盘上的 jaygo-settings.json 中
-    api.saveSettings({ modelHubSettings: s } as any).catch((err) => {
-      console.error('Failed to persist modelHubSettings to disk:', err);
-    });
+      await api.saveSettings({ modelHubSettings: s });
+      return true;
+    } catch {
+      return false;
+    }
   },
   pendingSynthText: null,
   setPendingSynthText: (p) => set({ pendingSynthText: p }),
@@ -298,26 +288,15 @@ export const useStore = create<AppState>((set, get) => ({
       : (settings.lastSelectedVoiceId ? '' : 'zh_female_vv_uranus_bigtts');
     const initialSelectedVoice = settings.lastSelectedVoiceId ?? null;
 
-    // 关键修复：优先从持久化磁盘 settings.json 加载 modelHubSettings
     let loadedModelHub = settings.modelHubSettings;
-    if (!loadedModelHub) {
-      try {
-        const raw = localStorage.getItem('jaygo_model_hub_settings_v1');
-        if (raw) loadedModelHub = JSON.parse(raw);
-      } catch {}
+    try {
+      loadedModelHub = await migrateLegacyModelHubSettings(localStorage, loadedModelHub, (config) =>
+        api.saveSettings({ modelHubSettings: sanitizeModelHubSettings(config) }),
+      );
+    } catch {
+      get().showToast('大模型凭据迁移未完成，请重启后重试。', 'err');
     }
-    let finalModelHub = get().modelHubSettings;
-    if (loadedModelHub) {
-      finalModelHub = sanitizeModelHubSettings(loadedModelHub);
-      set({ modelHubSettings: finalModelHub });
-      try {
-        localStorage.setItem('jaygo_model_hub_settings_v1', JSON.stringify(finalModelHub));
-      } catch {}
-    }
-    // 若磁盘上暂无 modelHubSettings 记录，进行首次固化
-    if (!settings.modelHubSettings && finalModelHub) {
-      api.saveSettings({ modelHubSettings: finalModelHub } as any).catch(() => {});
-    }
+    const finalModelHub = loadedModelHub ? sanitizeModelHubSettings(loadedModelHub) : DEFAULT_MODEL_HUB_SETTINGS;
 
     // 磁盘持久化兜底同步：自定技能与工作流
     if (settings.customSkills && Array.isArray(settings.customSkills)) {
@@ -339,6 +318,7 @@ export const useStore = create<AppState>((set, get) => ({
 
     set({
       settings: { ...settings, library: merged },
+      modelHubSettings: finalModelHub,
       hasKey,
       library: merged,
       tab: hasKey ? 'synth' : initialCredStatus.modelHubReadyCount > 0 ? 'script' : 'settings',

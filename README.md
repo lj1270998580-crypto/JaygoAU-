@@ -10,8 +10,8 @@
 
 <p align="center">
   <a href="https://ailabing.cn/jaygo-au.html">官方网站</a> •
-  <a href="https://github.com/lj1270998580-crypto/JaygoAU-/releases/latest">GitHub Releases 下载 (v0.7.34)</a> •
-  <a href="https://ailabing.cn/jaygo-au/updates/Jaygo.AU.Setup.0.7.34.exe">镜像高速下载</a> •
+  <a href="https://github.com/lj1270998580-crypto/JaygoAU-/releases/latest">GitHub Releases 下载</a> •
+  <a href="https://ailabing.cn/jaygo-au.html">国内官网下载</a> •
   <a href="https://github.com/lj1270998580-crypto/JaygoAU-">GitHub 仓库</a>
 </p>
 
@@ -139,9 +139,9 @@
 ## 📥 下载与安装
 
 ### Windows 推荐安装
-- **GitHub Releases 最新版下载**：[Jaygo.AU.Setup.0.7.32.exe (GitHub Releases)](https://github.com/lj1270998580-crypto/JaygoAU-/releases/download/v0.7.32/Jaygo.AU.Setup.0.7.32.exe)
+- **GitHub Releases 最新版下载**：[Windows 安装包](https://github.com/lj1270998580-crypto/JaygoAU-/releases/latest)
 - **GitHub 所有发布版本**：[https://github.com/lj1270998580-crypto/JaygoAU-/releases](https://github.com/lj1270998580-crypto/JaygoAU-/releases)
-- **国内镜像高速直链**：[Jaygo.AU.Setup.0.7.32.exe (ailabing.cn)](https://ailabing.cn/jaygo-au/updates/Jaygo.AU.Setup.0.7.32.exe)
+- **国内官网下载**：[Windows 安装包](https://ailabing.cn/jaygo-au.html)
 - **官方发布页**：[https://ailabing.cn/jaygo-au.html](https://ailabing.cn/jaygo-au.html)
 - **系统要求**：Windows 10 / 11（64-bit）
 

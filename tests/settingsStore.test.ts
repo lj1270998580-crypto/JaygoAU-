@@ -85,6 +85,13 @@ test('restoreSettingsSecrets preserves legacy plaintext secrets when secretsEnc 
   assert.equal(restored.modelHubSettings.providers.qwen.apiKey, 'sk-legacy-qwen');
 });
 
+test('refuses to store model keys when the system cannot encrypt them', () => {
+  const codec = { ...mockCodec, isEncryptionAvailable: () => false };
+  assert.throws(() => serializeSettingsWithSecrets({
+    modelHubSettings: { providers: { qwen: { apiKey: 'fixture-model-key' } } },
+  }, codec), /系统加密/);
+});
+
 test('writeJsonAtomicSync writes valid JSON without leaving temp files', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jaygo-atomic-'));
   try {

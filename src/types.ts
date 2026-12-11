@@ -1,4 +1,5 @@
 // 与 electron/preload.ts 中的类型保持一致（渲染层不引入 electron 包，故在此本地声明）
+import type { ModelHubSettings } from './lib/modelHubTypes';
 
 export interface VoiceRecord {
   id: string;
@@ -37,7 +38,7 @@ export interface Settings {
   closeToTray?: boolean;
   notifyOnTaskComplete?: boolean;
   // ---- 统一大模型中心与自媒体工作流持久化（写入磁盘 settings.json） ----
-  modelHubSettings?: any;
+  modelHubSettings?: ModelHubSettings;
   customSkills?: any[];
   workflowProjects?: any[];
   // ---- 商汤日日新 (SenseNova TokenPlan) ----

@@ -3,7 +3,7 @@ import path from 'path';
 import { CHANGELOGS } from '../src/data/changelogs';
 
 const ROOT = path.resolve(__dirname, '..');
-const buildDir = path.join(ROOT, 'release-pkg');
+const buildDir = path.resolve(ROOT, process.argv[2] ?? 'release-pkg');
 
 if (!fs.existsSync(buildDir)) {
   fs.mkdirSync(buildDir, { recursive: true });
@@ -23,9 +23,9 @@ if (fs.existsSync(latestYmlPath)) {
     `【Jaygo AU v${latestItem.version} 核心更新】`,
     `主题：${latestItem.title}`,
     '',
-    '✨ 新特性：',
-    ...(latestItem.features || []).slice(0, 6).map((f) => `• ${f}`),
-    '',
+    ...(latestItem.features?.length
+      ? ['✨ 新特性：', ...latestItem.features.slice(0, 6).map((f) => `• ${f}`), '']
+      : []),
     '⚡ 体验优化与修复：',
     ...(latestItem.improvements || []).slice(0, 3).map((i) => `• ${i}`),
     ...(latestItem.fixes || []).slice(0, 3).map((x) => `• ${x}`),

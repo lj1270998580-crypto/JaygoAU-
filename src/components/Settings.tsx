@@ -73,13 +73,7 @@ export default function Settings() {
   const [showSecrets, setShowSecrets] = useState(false);
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{
-    ok: boolean;
-    status: number;
-    keyValid: boolean | null;
-    resourceGranted: boolean | null;
-    message: string;
-  } | null>(null);
+  const [testResult, setTestResult] = useState<Awaited<ReturnType<typeof api.testApiKey>> | null>(null);
 
   const [cjTesting, setCjTesting] = useState(false);
   const [cjTestResult, setCjTestResult] = useState<{
@@ -378,7 +372,9 @@ export default function Settings() {
                 }`}
               >
                 <div className="font-semibold mb-1 flex items-center gap-1.5">
-                  <span>{testResult.ok ? '✓ 诊断通过' : `✕ 诊断未通过 (HTTP ${testResult.status || '—'})`}</span>
+                  <span>{testResult.ok ? '✓ 音色查询通过' : testResult.stage === 'no-voice'
+                    ? '待验证声音复刻权限'
+                    : `诊断未通过${testResult.status ? `（HTTP ${testResult.status}）` : ''}`}</span>
                 </div>
                 <div className="text-[12px] opacity-95 whitespace-pre-line">{testResult.message}</div>
                 {!testResult.ok && (
@@ -944,7 +940,7 @@ export default function Settings() {
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center font-mono font-bold text-sm shadow-md shadow-blue-500/20">
-                  v{appVersion || '0.7.62'}
+                  v{appVersion || '0.7.63'}
                 </div>
                 <div>
                   <div className="text-sm font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
